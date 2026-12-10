@@ -1,6 +1,7 @@
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
 contextBridge.exposeInMainWorld('native',{
- configureOutput:(pool,display,full,visible)=>ipcRenderer.invoke('configure-output',pool,display,full,visible),
+ configureOutput:(pool,display,full,visible,size)=>ipcRenderer.invoke('configure-output',pool,display,full,visible,size),
+ fitOutputs:(width,height)=>ipcRenderer.invoke('fit-outputs',width,height),
  onOutputClosed:callback=>ipcRenderer.on('output-closed',(_,id)=>callback(id)),
  snapshotAck:()=>ipcRenderer.send('snapshot-ack'),
  previewAck:()=>ipcRenderer.send('preview-ack'),

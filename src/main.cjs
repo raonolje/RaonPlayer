@@ -34,7 +34,8 @@ app.on('before-quit',()=>{closing=true;});
 app.on('second-instance',()=>{if(main&&!main.isDestroyed()){if(main.isMinimized())main.restore();if(!process.env.PLAYER_TEST){main.show();main.focus();}}});
 const media=new Map(),jobs=new Map();
 const UI=path.join(__dirname,'ui');
-const mime={'.svg':'image/svg+xml','.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.mp4':'video/mp4','.mov':'video/quicktime','.webm':'video/webm','.mkv':'video/x-matroska','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif'};
+const mime={'.svg':'image/svg+xml','.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.mp4':'video/mp4','.mov':'video/quicktime','.webm':'video/webm','.mkv':'video/x-matroska','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.wav':'audio/wav','.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.flac':'audio/flac','.ogg':'audio/ogg','.opus':'audio/ogg'};
+const AUDIO_EXT=['.wav','.mp3','.m4a','.aac','.flac','.ogg','.opus'];
 const csp="default-src 'self'; script-src 'self'; style-src 'self'; media-src media: blob:; img-src 'self' media: data: blob:; connect-src 'self' media:; object-src 'none'; frame-src 'none'; base-uri 'none'";
 async function atomicWrite(file,text){const temp=file+'.'+randomUUID()+'.tmp';try{await fsp.writeFile(temp,text,'utf8');await fsp.rename(temp,file);}finally{await fsp.rm(temp,{force:true}).catch(()=>{});}}
 async function findTool(name){
@@ -53,10 +54,16 @@ function run(bin,args,timeout=30000,jobId=null){return new Promise((resolve,reje
  });}
 async function register(file,id=randomUUID()){
  const absolute=path.resolve(file);const st=await fsp.stat(absolute);if(!st.isFile())throw new Error('일반 파일만 불러올 수 있습니다.');
- const image=['.png','.jpg','.jpeg','.webp'].includes(path.extname(absolute).toLowerCase());
- let details={};
- if(ffprobe){try{const data=JSON.parse(await run(ffprobe,['-v','error','-show_streams','-show_format','-of','json',absolute]));const v=data.streams?.find(s=>s.codec_type==='video');if(!v)throw new Error('영상 스트림이 없습니다.');const [a,b]=String(v.avg_frame_rate||'0/1').split('/').map(Number);details={width:v.width,height:v.height,fps:b?a/b:0,duration:Number(data.format?.duration||v.duration)||0,codec:v.codec_name,hasAudio:data.streams.some(s=>s.codec_type==='audio'),alpha:!!((v.tags?.alpha_mode||v.tags?.ALPHA_MODE)==='1'||/yuva|rgba|bgra|argb|abgr|gbrap/.test(v.pix_fmt||''))};}catch(e){if(!image)throw e;}}
- const item={id,path:absolute,name:path.basename(absolute),kind:image?'image':'video',size:st.size,modified:st.mtimeMs,...details};media.set(id,item);return {...item,url:`media://asset/${id}`};
+ const ext=path.extname(absolute).toLowerCase(),image=['.png','.jpg','.jpeg','.webp'].includes(ext);
+ let details={},kind=image?'image':AUDIO_EXT.includes(ext)?'audio':'video';
+ if(ffprobe){try{const data=JSON.parse(await run(ffprobe,['-v','error','-show_streams','-show_format','-of','json',absolute]));
+  // Cover art in MP3/M4A is reported as a video stream; ignore attached pictures.
+  const v=data.streams?.find(s=>s.codec_type==='video'&&!s.disposition?.attached_pic),au=data.streams?.find(s=>s.codec_type==='audio');
+  if(!v&&au&&!image){kind='audio';details={duration:Number(data.format?.duration||au.duration)||0,codec:au.codec_name,hasAudio:true,audioChannels:au.channels||0,channelLayout:au.channel_layout||''};}
+  else if(kind==='audio'){if(!au)throw new Error('오디오 스트림이 없습니다.');details={duration:Number(data.format?.duration||au.duration)||0,codec:au.codec_name,hasAudio:true,audioChannels:au.channels||0,channelLayout:au.channel_layout||''};}
+  else{if(!v)throw new Error('영상 스트림이 없습니다.');kind=image?'image':'video';const [a,b]=String(v.avg_frame_rate||'0/1').split('/').map(Number);details={width:v.width,height:v.height,fps:b?a/b:0,duration:Number(data.format?.duration||v.duration)||0,codec:v.codec_name,hasAudio:!!au,audioChannels:au?.channels||0,channelLayout:au?.channel_layout||'',alpha:!!((v.tags?.alpha_mode||v.tags?.ALPHA_MODE)==='1'||/yuva|rgba|bgra|argb|abgr|gbrap/.test(v.pix_fmt||''))};}
+ }catch(e){if(!image)throw e;}}
+ const item={id,path:absolute,name:path.basename(absolute),kind,size:st.size,modified:st.mtimeMs,...details};media.set(id,item);return {...item,url:`media://asset/${id}`};
 }
 function bind(name,handler){ipcMain.handle(name,async(event,...args)=>{
  if(!isMain(event.sender)&&!isEngine(event.sender))throw new Error('허용되지 않은 창입니다.');
@@ -101,9 +108,19 @@ if(singleInstance)app.whenReady().then(async()=>{
  engineHost.webContents.on('render-process-gone',(_,details)=>{for(const r of engineRequests.values()){clearTimeout(r.timer);r.reject(new Error('재생 프로세스 중단: '+details.reason));}engineRequests.clear();if(!main.isDestroyed())main.webContents.send('engine-event',{event:'error',data:'재생 프로세스가 중단되었습니다. 앱을 다시 실행하세요.'});});
  main.on('close',()=>{closing=true;for(const r of engineRequests.values()){clearTimeout(r.timer);r.reject(new Error('앱 종료'));}engineRequests.clear();for(const w of BrowserWindow.getAllWindows())if(w!==main&&w!==engineHost){w.destroy();}if(engineHost&&!engineHost.isDestroyed()){engineHost.destroy();}for(const child of jobs.values())child.kill();});
  bind('environment',()=>({ffmpeg:!!ffmpeg,ffprobe:!!ffprobe,version:app.getVersion(),enginePriorityError,cacheDir:path.join(app.getPath('userData'),'loop-cache'),displays:screen.getAllDisplays().map(d=>({id:d.id,label:d.label||`Display ${d.id}`,bounds:d.bounds,scaleFactor:d.scaleFactor})),gpu:app.getGPUFeatureStatus()}));
- bind('configure-output',(pool,display,full,visible)=>{const win=BrowserWindow.getAllWindows().find(w=>{try{return new URL(w.webContents.getURL()).searchParams.get('pool')===pool;}catch{return false;}});if(!win)throw new Error('준비된 출력 창이 없습니다. 앱을 다시 실행하세요.');if(!visible){win.hide();prioritizeEngine();return true;}const d=screen.getAllDisplays().find(d=>String(d.id)===String(display))||screen.getPrimaryDisplay();win.setFullScreen(false);win.setBounds({x:d.bounds.x+40,y:d.bounds.y+40,width:960,height:540});if(full)win.setFullScreen(true);if(!process.env.PLAYER_TEST)win.showInactive();prioritizeEngine();return true;});
+ // Windowed outputs open at the video's own size (scaled down to fit the
+ // monitor's work area), centred, like an ordinary player. Fullscreen covers the
+ // monitor; the output page letterboxes with black when the aspect differs.
+ const fitOutputWindow=(win,d,size)=>{
+  const wa=d.workArea,w=Math.max(64,Number(size?.width)||960),h=Math.max(64,Number(size?.height)||540);
+  const s=Math.min(1,(wa.width-80)/w,(wa.height-80)/h),cw=Math.max(160,Math.round(w*s)),ch=Math.max(90,Math.round(h*s));
+  win.setContentBounds({x:Math.round(wa.x+(wa.width-cw)/2),y:Math.round(wa.y+(wa.height-ch)/2),width:cw,height:ch});
+ };
+ const outputSource=w=>{try{return new URL(w.webContents.getURL()).searchParams.get('source');}catch{return null;}};
+ bind('configure-output',(pool,display,full,visible,size)=>{const win=BrowserWindow.getAllWindows().find(w=>{try{return new URL(w.webContents.getURL()).searchParams.get('pool')===pool;}catch{return false;}});if(!win)throw new Error('준비된 출력 창이 없습니다. 앱을 다시 실행하세요.');if(!visible){win.hide();prioritizeEngine();return true;}const d=screen.getAllDisplays().find(d=>String(d.id)===String(display))||screen.getPrimaryDisplay();win.setFullScreen(false);fitOutputWindow(win,d,size||{width:960,height:540});if(full)win.setFullScreen(true);if(!process.env.PLAYER_TEST)win.showInactive();prioritizeEngine();return true;});
+ bind('fit-outputs',(width,height)=>{let n=0;for(const win of BrowserWindow.getAllWindows()){if(win===main||win===engineHost||!win.isVisible()||win.isFullScreen()||outputSource(win)!=='pgm')continue;fitOutputWindow(win,screen.getDisplayMatching(win.getBounds()),{width,height});n++;}return n;});
  bind('output-fullscreen',(id,full)=>{const win=BrowserWindow.getAllWindows().find(w=>{try{return w!==main&&new URL(w.webContents.getURL()).searchParams.get('id')===id;}catch{return false;}});if(!win)return false;win.setFullScreen(typeof full==='boolean'?full:!win.isFullScreen());return true;});
- bind('import',async()=>{const result=await dialog.showOpenDialog(main,{title:'로컬 미디어 불러오기',properties:['openFile','multiSelections'],filters:[{name:'영상 / 이미지',extensions:['mp4','webm','mov','mkv','m4v','png','jpg','jpeg','webp']},{name:'모든 파일',extensions:['*']}]});if(result.canceled)return [];const results=[];for(const file of result.filePaths){try{results.push(await register(file));}catch(e){results.push({error:e.message,name:path.basename(file)});}}return results;});
+ bind('import',async()=>{const result=await dialog.showOpenDialog(main,{title:'로컬 미디어 불러오기',properties:['openFile','multiSelections'],filters:[{name:'영상 / 이미지 / BGM 오디오',extensions:['mp4','webm','mov','mkv','m4v','png','jpg','jpeg','webp','wav','mp3','m4a','aac','flac','ogg','opus']},{name:'BGM 오디오',extensions:['wav','mp3','m4a','aac','flac','ogg','opus']},{name:'모든 파일',extensions:['*']}]});if(result.canceled)return [];const results=[];for(const file of result.filePaths){try{results.push(await register(file));}catch(e){results.push({error:e.message,name:path.basename(file)});}}return results;});
  bind('import-paths',async paths=>{if(!Array.isArray(paths)||paths.length>200)throw new Error('파일 개수를 확인해 주세요.');const out=[];for(const file of paths){try{out.push(await register(String(file)));}catch(e){out.push({error:e.message,name:path.basename(String(file))});}}return out;});
  bind('save',async(project,saveAs=false)=>{
   let file=projectPath;if(!file||saveAs){const result=await dialog.showSaveDialog(main,{title:'프로젝트 저장',defaultPath:'공연.lmp',filters:[{name:'Raon Player Project',extensions:['lmp']}]});if(result.canceled)return null;file=result.filePath;}
@@ -133,12 +150,41 @@ if(singleInstance)app.whenReady().then(async()=>{
  bind('pingpong',async(mediaId,cue)=>{
   const m=media.get(mediaId);if(!m)throw new Error('미디어를 먼저 불러오세요.');const plan=cachePlan(m,cue);const alpha=m.alpha;
   const dir=path.join(app.getPath('userData'),'loop-cache');await fsp.mkdir(dir,{recursive:true});
-  const key=createHash('sha256').update(JSON.stringify([m.path,m.modified,m.size,plan,'v3'])).digest('hex');const file=path.join(dir,key+(alpha?'.webm':'.mp4'));
+  const ext=alpha?'.webm':'.mp4',key=createHash('sha256').update(JSON.stringify([m.path,m.modified,m.size,plan,'pp-chunked-v5'])).digest('hex');const file=path.join(dir,key+ext);
   if(!fs.existsSync(file)){
-   const temp=path.join(dir,key+'.partial'+(alpha?'.webm':'.mp4'));const args=['-y','-v','error','-stats','-ss',String(plan.start),'-t',String(plan.end-plan.start)];if(alpha&&m.codec==='vp9')args.push('-c:v','libvpx-vp9');
-   args.push('-i',m.path,'-filter_complex',`[0:v]fps=${plan.fps},trim=end_frame=${plan.frames},setpts=PTS-STARTPTS,split[f][b];[b]reverse,trim=start_frame=1:end_frame=${plan.frames-1},setpts=PTS-STARTPTS[r];[f][r]concat=n=2:v=1:a=0[v]`,'-map','[v]','-an');
-   args.push(...(alpha?['-c:v','libvpx-vp9','-pix_fmt','yuva420p','-b:v','0','-crf','18','-auto-alt-ref','0','-row-mt','1','-cpu-used','4']:['-c:v','libx264','-pix_fmt','yuv420p','-preset','fast','-crf','18','-movflags','+faststart']),temp);
-   try{await run(ffmpeg,args,20*60*1000,'pingpong');await fsp.rename(temp,file);}catch(e){await fsp.rm(temp,{force:true});throw e;}
+   // Forward pass + reverse pass in short chunks, joined without re-encoding.
+   // FFmpeg's reverse filter keeps a whole segment in memory, so the reverse
+   // half is cut into chunks of ≤512 MB decoded frames (about one second of
+   // 11120×1680). Endpoint frames are not repeated: F frames forward, then
+   // frames F-2 … 1 backward (same as the previous single-pass cache).
+   const work=path.join(dir,key+'.parts'),temp=path.join(dir,key+'.partial'+ext),F=plan.frames,fps=plan.fps;
+   await fsp.rm(work,{recursive:true,force:true});await fsp.mkdir(work,{recursive:true});
+   const encode=alpha?['-c:v','libvpx-vp9','-pix_fmt','yuva420p','-b:v','0','-crf','18','-auto-alt-ref','0','-row-mt','1','-cpu-used','4','-g',String(fps*2)]:['-c:v','libx264','-pix_fmt','yuv420p','-preset','veryfast','-crf','16','-g',String(fps*2)];
+   const progress=text=>{if(main&&!main.isDestroyed())main.webContents.send('job-progress',{id:'pingpong',text});};
+   // Frames a…b-1 of the range, counted by frame number (not timestamp) so
+   // chunk boundaries never duplicate or drop a frame: seek about one second
+   // early (a quarter frame before frame k0), then trim by frame count. The
+   // fps filter is only needed when the source is faster than 60 fps.
+   const resample=(m.fps||fps)>fps+.01;
+   const segment=async(a,b,reverse,out)=>{
+    const k0=resample?a:Math.max(0,a-Math.round(fps)),seek=plan.start+(k0-.25)/fps;
+    const args=['-y','-v','error'];if(seek>0)args.push('-ss',seek.toFixed(6));if(alpha&&m.codec==='vp9')args.push('-c:v','libvpx-vp9');
+    const pick=resample?`fps=${fps},trim=start_frame=0:end_frame=${b-a}`:`trim=start_frame=${a-k0}:end_frame=${b-k0}`;
+    args.push('-i',m.path,'-vf',`${pick},setpts=PTS-STARTPTS${reverse?',reverse':''}`,'-an',...encode,out);
+    await run(ffmpeg,args,30*60*1000,'pingpong');
+   };
+   try{
+    const parts=[path.join(work,'000-forward'+ext)];
+    progress(`정방향 ${F}프레임 인코딩 중… (${m.width}×${m.height})`);await segment(0,F,false,parts[0]);
+    const frameBytes=m.width*m.height*(alpha?2.5:1.5),chunk=Math.max(2,Math.min(fps*4,Math.floor(512*1024*1024/frameBytes)));
+    const chunks=[];for(let a=1;a<F-1;a+=chunk)chunks.push([a,Math.min(F-1,a+chunk)]);chunks.reverse();
+    for(let i=0;i<chunks.length;i++){progress(`역방향 ${i+1}/${chunks.length} 조각 인코딩 중…`);const out=path.join(work,String(i+1).padStart(3,'0')+'-reverse'+ext);await segment(chunks[i][0],chunks[i][1],true,out);parts.push(out);}
+    progress('조각 이어 붙이는 중…');
+    const list=path.join(work,'list.txt');await fsp.writeFile(list,parts.map(p=>`file '${p.replace(/\\/g,'/').replace(/'/g,"'\\''")}'`).join('\n'),'utf8');
+    await run(ffmpeg,['-y','-v','error','-f','concat','-safe','0','-i',list,'-c','copy',...(alpha?[]:['-movflags','+faststart']),temp],10*60*1000,'pingpong');
+    await fsp.rename(temp,file);
+   }catch(e){await fsp.rm(temp,{force:true});throw e;}
+   finally{await fsp.rm(work,{recursive:true,force:true}).catch(()=>{});}
   }
   const result=await register(file);return {...result,name:`↔ ${m.name}`,cache:true,sourceId:m.id};
  });
@@ -158,7 +204,10 @@ if(singleInstance)app.whenReady().then(async()=>{
   if(m.hasAudio){
    if(!await valid(audioFile,plan.audioBytes)){
     const temp=audioFile+'.'+randomUUID()+'.partial';
-    try{await run(ffmpeg,['-y','-v','error','-i',m.path,'-vn','-af',`atrim=start=${plan.start}:end=${plan.end},asetpts=PTS-STARTPTS,aresample=48000,apad,atrim=end_sample=${Math.ceil(plan.duration*48000)}`,'-ac','2','-c:a','pcm_f32le','-f','f32le',temp],20*60*1000,'loop-audio-'+randomUUID());if(!await valid(temp,plan.audioBytes))throw new Error('반복 오디오 캐시 길이가 일치하지 않습니다.');await fsp.rename(temp,audioFile);}catch(e){await fsp.rm(temp,{force:true});throw e;}
+    // 6 channels = FFmpeg 5.1 order (FL FR FC LFE BL BR), identical to the
+    // Web Audio 5.1 discrete order (L R C LFE SL SR). 5.1(side)/7.1 are remapped.
+    const layout=plan.audioChannels===6?'5.1':'stereo';
+    try{await run(ffmpeg,['-y','-v','error','-i',m.path,'-vn','-af',`atrim=start=${plan.start}:end=${plan.end},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=${layout},apad,atrim=end_sample=${Math.ceil(plan.duration*48000)}`,'-ac',String(plan.audioChannels),'-c:a','pcm_f32le','-f','f32le',temp],20*60*1000,'loop-audio-'+randomUUID());if(!await valid(temp,plan.audioBytes))throw new Error('반복 오디오 캐시 길이가 일치하지 않습니다.');await fsp.rename(temp,audioFile);}catch(e){await fsp.rm(temp,{force:true});throw e;}
    }
    const audioId='loop-a-'+key;media.set(audioId,{path:audioFile});audioUrl=`media://asset/${audioId}`;
   }
@@ -171,6 +220,9 @@ if(singleInstance)app.whenReady().then(async()=>{
   if(!fs.existsSync(file)){
    const temp=path.join(dir,key+'.partial'+ext),args=['-y','-v','error','-stats'];if(m.alpha&&m.codec==='vp9')args.push('-c:v','libvpx-vp9');
    args.push('-i',m.path,'-map','0:v:0','-map','0:a?');
+   // Keep 5.1 audio in compatible copies. libopus rejects 5.1(side), so
+   // normalize multichannel layouts to standard 5.1 first.
+   if(m.hasAudio&&m.audioChannels>2)args.push('-af','aformat=channel_layouts=5.1');
    args.push(...(m.alpha?['-c:v','libvpx-vp9','-pix_fmt','yuva420p','-b:v','0','-crf','18','-auto-alt-ref','0','-row-mt','1','-cpu-used','4','-c:a','libopus']:['-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p','-preset','fast','-crf','18','-c:a','aac','-movflags','+faststart']),temp);
    try{await run(ffmpeg,args,30*60*1000,'transcode');await fsp.rename(temp,file);}catch(e){await fsp.rm(temp,{force:true});throw e;}
   }

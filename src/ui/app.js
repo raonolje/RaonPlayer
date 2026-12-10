@@ -5,12 +5,17 @@ const sources=[['pgm','PGM'],['pvw','PVW'],['layer0','레이어 01'],['layer1','
 const fmt=(value=0)=>{const n=Math.max(0,Number(value)||0);return `${String(Math.floor(n/60)).padStart(2,'0')}:${(n%60).toFixed(3).padStart(6,'0')}`;};
 const sourceLabel=key=>sources.find(([s])=>s===key)?.[1]||'10뷰 격자';
 const uuid=()=>crypto.randomUUID();
-const initial=()=>({schema:'raon-player/1',name:'새 공연',media:[],cues:[],layers:Array.from({length:4},()=>({opacity:1,enabled:true,mute:true,fit:'contain',x:0,y:0,scale:1})),output:{width:1920,height:1080,fps:60},views:Array.from({length:10},(_,i)=>i===0?'pgm':i===1?'pvw':`layer${(i-2)%4}`)});
+const EXTRA_FIELDS=['cueSaturation','cueBrightness','cueBlackBefore'];
+const CHANNELS=['L','R','C','LFE','SL','SR'];
+const MODE_LABEL={once:'한 번',full:'전체 반복',loop:'구간 반복',pingpong:'핑퐁 ↔'};
+const START_LABEL={cue:'큐와 함께',manual:'수동',delay:'지연'};
+const channelLabel=n=>!n?'—':n===6?'5.1':n===8?'7.1':n===1?'MONO':n===2?'STEREO':n+'ch';
+const initial=()=>({schema:'raon-player/1',name:'새 공연',media:[],cues:[],layers:Array.from({length:4},()=>({opacity:1,enabled:true,mute:true,fit:'contain',x:0,y:0,scale:1})),output:{width:1920,height:1080,fps:60,auto:true},views:Array.from({length:10},(_,i)=>i===0?'pgm':i===1?'pvw':`layer${(i-2)%4}`)});
 
 init().catch(e=>{console.error(e);$('statusMessage').textContent=e.message;$('statusMessage').className='error';});
 
 async function init(){
- let state=initial(),selectedId=null,dirty=false,locked=false,busy=false,prepareSerial=0,autoPending=false,pendingAuto=null,projectSerial=0,followingAuto=false;
+ let state=initial(),selectedId=null,dirty=false,locked=false,busy=false,transitioning=false,prepareSerial=0,autoPending=false,pendingAuto=null,projectSerial=0,followingAuto=false;
  let environment=await window.native.environment();
  const outputWindows=new Map();
  const engine=new PlaybackEngine($('pgm'),$('pvw'),state.layers,state.output);
@@ -44,12 +49,13 @@ async function init(){
   const list=$('mediaList');list.replaceChildren();
   state.media.filter(m=>!m.cache&&!m.name.startsWith('↔ ')).forEach(m=>{
    const item=document.createElement('div');item.className='media-item'+(m.missing?' missing':'');
-   const title=document.createElement('strong');title.textContent=(m.kind==='image'?'▧ ':'▷ ')+m.name;title.title=m.path;
-   const info=document.createElement('p');info.textContent=m.missing?'파일 누락 · 다시 연결 필요':`${m.width||'?'} × ${m.height||'?'} · ${m.kind==='image'?'IMAGE':fmt(m.duration)}\n${m.codec||'기본 디코더'}${m.alpha?' · ALPHA':''}`;info.style.whiteSpace='pre-line';
+   const title=document.createElement('strong');title.textContent=(m.kind==='image'?'▧ ':m.kind==='audio'?'♪ ':'▷ ')+m.name;title.title=m.path;
+   const info=document.createElement('p');info.textContent=m.missing?'파일 누락 · 다시 연결 필요':m.kind==='audio'?`오디오 (BGM·효과음) · ${fmt(m.duration)}\n${m.codec||'오디오'} · ${channelLabel(m.audioChannels)}`:`${m.width||'?'} × ${m.height||'?'} · ${m.kind==='image'?'IMAGE':fmt(m.duration)}\n${m.codec||'기본 디코더'}${m.alpha?' · ALPHA':''}${m.hasAudio?' · 오디오 '+channelLabel(m.audioChannels):''}`;info.style.whiteSpace='pre-line';
    const actions=document.createElement('div');actions.className='actions';
-   const add=document.createElement('button');add.className='small accent';add.textContent=m.missing?'다시 연결':'＋ 큐 추가';
-   add.onclick=action(async()=>{if(m.missing){const replacement=await window.native.relink(m.id);if(replacement){Object.assign(m,replacement);for(const c of state.cues)if(c.mediaId===m.id)c.playbackMediaId=null;renderLibrary();renderQueue();if(selected()?.mediaId===m.id)await selectCue(selectedId);mark();}}else addCue(m);});
-   actions.append(add);
+   const add=document.createElement('button');add.className='small accent';add.textContent=m.missing?'다시 연결':m.kind==='audio'?'♪ 선택 큐에 추가':'＋ 큐 추가';
+   add.onclick=action(async()=>{if(m.missing){const replacement=await window.native.relink(m.id);if(replacement){Object.assign(m,replacement);for(const c of state.cues)if(c.mediaId===m.id)c.playbackMediaId=null;renderLibrary();renderQueue();if(selected()?.mediaId===m.id||selected()?.tracks?.some(t=>t.mediaId===m.id))await selectCue(selectedId);mark();}}else if(m.kind==='audio')await addTrack(m);else addCue(m);});
+   const remove=document.createElement('button');remove.className='small';remove.textContent='빼기';remove.title='미디어 목록에서 뺍니다 (원본 파일은 지우지 않습니다)';remove.onclick=action(()=>removeMedia(m));
+   actions.append(add,remove);
    if(m.kind==='video'&&!m.missing&&environment.ffmpeg){const convert=document.createElement('button');convert.className='small';convert.textContent='호환 변환';convert.title='로컬에서 H.264 MP4 또는 알파 VP9 WebM 호환본 생성';convert.onclick=action(async()=>{
     $('job').querySelector('h2').textContent='공연용 호환 포맷 변환';$('job').querySelector('p').textContent='원본을 유지하고 로컬 호환본을 만듭니다. 알파는 VP9 WebM으로 보존하며, 일반 영상은 H.264 MP4로 변환합니다.';$('job').showModal();$('jobProgress').textContent='로컬 변환 준비 중…';
     try{const result=await window.native.transcode(m.id);await addMedia([result]);status('호환본을 미디어에 추가했습니다. 새 큐로 추가해 사용하세요.');}finally{$('job').close();}
@@ -64,18 +70,25 @@ async function init(){
   }
   state.cues.forEach((c,i)=>{
    const row=queueRows.get(c.id),className=[c.id===selectedId?'selected':'',live.has(c.id)?'onair':''].join(' ');if(row.className!==className)row.className=className;
-   const label=mediaById(c.mediaId)?.missing?'MISSING':engine.prepared?.cue.id===c.id?'READY':live.has(c.id)?'ON AIR':c.mode==='pingpong'&&!c.playbackMediaId?'CACHE':'STANDBY';
-   const values=[String(i+1).padStart(2,'0'),c.name,'L'+(c.layer+1),`${fmt(c.in)} → ${fmt(c.out)}`,c.mode==='once'?'한 번':c.mode==='loop'?'구간 반복':'핑퐁 ↔',label];
+   const label=mediaById(c.mediaId)?.missing?'MISSING':engine.prepared?.cue.id===c.id?'READY':live.has(c.id)?'ON AIR':c.mode==='pingpong'&&!c.playbackMediaId?'FILE':'STANDBY';
+   const colored=(c.saturation??100)!==100||(c.brightness??100)!==100,tracks=c.tracks?.length||0;
+   const modeLabel=(c.blackBefore>0?`■${c.blackBefore}s → `:'')+(MODE_LABEL[c.mode]||c.mode)+(tracks?` · ♪${tracks}`:'')+(colored?' · 색':'');
+   const range=c.mode==='full'?'전체':`${fmt(c.in)} → ${fmt(c.out)}`;
+   const values=[String(i+1).padStart(2,'0'),c.name,'L'+(c.layer+1),range,modeLabel,label];
    values.forEach((v,index)=>{const td=row.children[index];if(td.textContent!==v)td.textContent=v;if(index===5){const cls=label==='READY'?'ready':label==='MISSING'?'error':'';if(td.className!==cls)td.className=cls;}});
   });$('queueEmpty').hidden=state.cues.length>0;$('cueCount').textContent=String(state.cues.length);
  }
  function inspector(){
-  const c=selected();const fields=['cueName','cueLayer','cueIn','cueOut','cueMode','cueAuto'];fields.forEach(id=>$(id).disabled=!c);
+  const c=selected();const fields=['cueName','cueLayer','cueIn','cueOut','cueMode','cueAuto',...EXTRA_FIELDS,'editTracks','resetColor'];fields.forEach(id=>$(id).disabled=!c);
   $('prepareLoop').disabled=!c||c.mode!=='pingpong'||!!c.playbackMediaId||!environment.ffmpeg;
-  if(!c){$('selectedName').textContent='선택된 큐 없음';return;}
+  if(!c){$('selectedName').textContent='선택된 큐 없음';$('cueBlackBefore').value='';$('trackCount').textContent='0';showColor(100,100);return;}
   $('cueName').value=c.name;$('cueLayer').value=String(c.layer);$('cueIn').value=c.in;$('cueOut').value=c.out;$('cueMode').value=c.mode;$('cueAuto').checked=c.auto;
-   $('selectedName').textContent=c.name;$('cacheState').textContent=c.mode==='pingpong'?(c.playbackMediaId?'핑퐁 캐시 준비됨 · 영상 전용':'핑퐁 캐시를 먼저 생성하세요'):c.mode==='loop'?'반복 프레임을 미리 준비합니다 · READY 후 GO':'구간 편집은 다음 GO에 반영됩니다';
+  for(const id of ['cueIn','cueOut'])$(id).disabled=c.mode==='full';
+  $('cueBlackBefore').value=c.blackBefore||0;$('trackCount').textContent=String(c.tracks?.length||0);showColor(c.saturation??100,c.brightness??100);
+  $('selectedName').textContent=c.name;$('cacheState').textContent=c.mode==='pingpong'?(c.playbackMediaId?'핑퐁 파일 준비됨 · 영상 전용 (오디오는 트랙으로)':'핑퐁 파일을 먼저 생성하세요'):c.mode==='full'?'영상 처음부터 끝까지 반복합니다':c.mode==='loop'?'IN→OUT 구간을 반복합니다':'구간 편집은 다음 GO에 반영됩니다';
+  if($('tracksDialog').open)renderTrackRows();
  }
+ function showColor(s,b){$('cueSaturation').value=s;$('cueBrightness').value=b;$('saturationValue').textContent=s+'%';$('brightnessValue').textContent=b+'%';}
  function renderLayers(){
   const list=$('layerList');list.replaceChildren();
   state.layers.forEach((layer,i)=>{
@@ -96,16 +109,43 @@ async function init(){
  }
  async function addMedia(items){
   const errors=[];for(const item of items){if(item.error){errors.push(`${item.name}: ${item.error}`);continue;}const existing=state.media.find(m=>m.path===item.path);if(!existing)state.media.push(item);}
-  renderLibrary();mark();status(errors.length?errors.join(' / '):'미디어를 불러왔습니다. 큐에 추가하세요.',!!errors.length);
+  renderLibrary();inspector();mark();status(errors.length?errors.join(' / '):'미디어를 불러왔습니다. 큐에 추가하세요.',!!errors.length);
  }
  function addCue(m){
-  const cue={id:uuid(),name:m.name,mediaId:m.id,playbackMediaId:null,layer:0,in:0,out:m.kind==='image'?10:(m.duration||10),mode:'once',auto:false};state.cues.push(cue);mark();selectCue(cue.id).catch(error);
+  if(m.kind==='audio')return addTrack(m);
+  const cue={id:uuid(),name:m.name,mediaId:m.id,playbackMediaId:null,layer:0,in:0,out:m.kind==='image'?10:(m.duration||10),mode:'once',auto:false,tracks:[],saturation:100,brightness:100,blackBefore:0};state.cues.push(cue);mark();selectCue(cue.id).catch(error);
  }
- async function selectCue(id){followingAuto=false;
+ // Audio tracks: BGM starts with the cue by default, SFX waits for a manual
+ // trigger. Track edits are applied live, also to the cue on air.
+ function newTrack(m,kind){return {id:'t'+uuid().slice(0,8),mediaId:m.id,kind,volume:1,loop:false,offset:0,start:kind==='sfx'?'manual':'cue',delay:0,channels:[]};}
+ async function addTrack(m,kind=null){
+  const c=selected();if(!c)throw new Error('오디오를 넣을 큐를 먼저 선택하세요.');
+  if((c.tracks||=[]).length>=8)throw new Error('큐 하나에 오디오 트랙은 최대 8개입니다.');
+  const k=kind||(c.tracks.some(t=>t.kind==='bgm')?'sfx':'bgm');c.tracks.push(newTrack(m,k));mark();renderQueue();inspector();
+  status(`♪ ${m.name} → ${c.name} ${k==='bgm'?'BGM':'효과음'} 트랙 추가 · 오디오 트랙에서 시작 위치·시작 방식·채널을 정하세요.`);
+ }
+ // Remove an imported file from the media list (the file on disk is kept).
+ async function removeMedia(m){
+  const onAir=engine.active.some(d=>d&&(d.media?.id===m.id||d.cue.mediaId===m.id||d.cue.tracks?.some(t=>t.mediaId===m.id)));
+  if(onAir)throw new Error('송출 중인 큐가 쓰는 미디어는 뺄 수 없습니다. BLACK 또는 다음 큐로 넘긴 뒤 빼세요.');
+  const cues=state.cues.filter(c=>c.mediaId===m.id),withTrack=state.cues.filter(c=>c.mediaId!==m.id&&c.tracks?.some(t=>t.mediaId===m.id));
+  const detail=[cues.length?`이 영상을 쓰는 큐 ${cues.length}개가 함께 삭제됩니다.`:'',withTrack.length?`큐 ${withTrack.length}개에서 이 오디오 트랙이 빠집니다.`:''].filter(Boolean).join('\n');
+  if(!confirm(`"${m.name}"을(를) 미디어에서 뺄까요?\n${detail?detail+'\n':''}(원본 파일은 지워지지 않습니다)`))return;
+  const removedCues=new Set(cues.map(c=>c.id)),derived=new Set(state.media.filter(x=>x.sourceId===m.id||cues.some(c=>c.playbackMediaId===x.id)).map(x=>x.id));
+  state.cues=state.cues.filter(c=>!removedCues.has(c.id));
+  for(const c of state.cues){c.tracks=(c.tracks||[]).filter(t=>t.mediaId!==m.id);if(c.playbackMediaId===m.id)c.playbackMediaId=null;}
+  state.media=state.media.filter(x=>x.id!==m.id&&!derived.has(x.id));
+  const wasSelected=removedCues.has(selectedId);mark();renderLibrary();renderQueue();inspector();
+  if(wasSelected)await selectCue(state.cues[0]?.id||null);
+  status(`"${m.name}"을(를) 미디어에서 뺐습니다.${cues.length?` 큐 ${cues.length}개 삭제.`:''}`);
+ }
+ async function selectCue(id){
+  if(transitioning||engine.transition){status('블랙 디졸브 중입니다. 전환이 끝난 뒤 큐를 선택하세요.',true);return false;}
+  followingAuto=false;
   const serial=++prepareSerial;selectedId=id;renderQueue();inspector();const c=selected();$('go').disabled=true;$('readyState').textContent='LOADING';$('readyState').className='status';
   if(!c){engine.clearPreview();$('readyState').textContent='EMPTY';return false;}
   $('previewTitle').textContent=c.name;$('pvwEmpty').hidden=true;
-  if(c.mode==='pingpong'&&!c.playbackMediaId){engine.clearPreview();$('readyState').textContent='NEEDS CACHE';$('readyState').className='status error';return false;}
+  if(c.mode==='pingpong'&&!c.playbackMediaId){engine.clearPreview();$('readyState').textContent='NEEDS FILE';$('readyState').className='status error';return false;}
   const m=mediaById(c.playbackMediaId||c.mediaId);if(!m){engine.clearPreview();throw new Error('미디어가 없습니다.');}
   try{
    const ready=await engine.prepare(c,m);if(!ready||serial!==prepareSerial)return false;
@@ -115,15 +155,19 @@ async function init(){
  async function go(){
   if(locked)throw new Error('출력 잠금을 해제하세요.');if(busy)return false;
   if(!engine.prepared?.ready)throw new Error('먼저 다음 큐를 READY 상태로 준비하세요.');busy=true;$('go').disabled=true;
-  try{await engine.sync(state,locked);const deck=await engine.go();$('pgmEmpty').hidden=true;$('programTitle').textContent=deck.cue.name;$('programState').textContent='ON AIR';$('programState').className='status ready';
+  try{await engine.sync(state,locked);
+   const nextCue=engine.prepared.cue,live=state.cues.find(c=>c.id===nextCue.id)||nextCue,dissolve=Number(live.blackBefore)||0,outgoing=engine.active[nextCue.layer];
+   if(dissolve>0&&outgoing){transitioning=true;$('programState').textContent=`■ BLACK ${dissolve}s`;status(`블랙 디졸브 ${dissolve}초 · ${outgoing.cue.name} → ${nextCue.name}`);}
+   let deck;try{deck=await engine.go();}finally{transitioning=false;}
+   $('pgmEmpty').hidden=true;$('programTitle').textContent=deck.cue.name;$('programState').textContent='ON AIR';$('programState').className='status ready';
    renderLayers();renderQueue();status(`ON AIR · ${deck.cue.name}`);const index=state.cues.findIndex(c=>c.id===deck.cue.id);const next=state.cues[index+1];if(next)await selectCue(next.id);else{$('readyState').textContent='END OF CUES';$('readyState').className='status';$('previewTitle').textContent='마지막 큐';renderQueue();}return true;
   }finally{busy=false;$('go').disabled=locked||!engine.prepared?.ready;if(pendingAuto)queueMicrotask(pumpAuto);}
  }
  async function loadProject(project){
-  if(locked)throw new Error('프로젝트를 바꾸기 전에 출력 잠금을 해제하세요.');++projectSerial;pendingAuto=null;clearTimeout(autosaveTimer);engine.hold();engine.black();engine.clearPreview();state=project;selectedId=null;engine.layers=state.layers;engine.resize(state.output);await engine.sync(state,locked);$('projectName').textContent=state.name;$('pgmEmpty').hidden=false;$('pvwEmpty').hidden=false;$('programTitle').textContent='출력 대기';$('programState').textContent='STANDBY';renderLibrary();document.querySelector('.library').scrollTop=0;renderQueue();renderLayers();inspector();renderSettings();dirty=false;$('dirtyStatus').textContent='프로젝트 불러옴';if(state.cues.length)await selectCue(state.cues[0].id);status('프로젝트를 불러왔습니다. 누락 미디어와 출력 설정을 확인하세요.');
+  if(locked)throw new Error('프로젝트를 바꾸기 전에 출력 잠금을 해제하세요.');++projectSerial;pendingAuto=null;clearTimeout(autosaveTimer);engine.hold();engine.black();engine.clearPreview();state=project;selectedId=null;engine.layers=state.layers;await engine.resize(state.output);await engine.sync(state,locked);$('projectName').textContent=state.name;$('pgmEmpty').hidden=false;$('pvwEmpty').hidden=false;$('programTitle').textContent='출력 대기';$('programState').textContent='STANDBY';renderLibrary();document.querySelector('.library').scrollTop=0;renderQueue();renderLayers();inspector();renderSettings();dirty=false;$('dirtyStatus').textContent='프로젝트 불러옴';if(state.cues.length)await selectCue(state.cues[0].id);status('프로젝트를 불러왔습니다. 누락 미디어와 출력 설정을 확인하세요.');
  }
  function renderSettings(){
-  $('outWidth').value=state.output.width;$('outHeight').value=state.output.height;$('outFps').value=state.output.fps;$('canvasStatus').textContent=`${state.output.width} × ${state.output.height}`;
+  $('outWidth').value=state.output.width;$('outHeight').value=state.output.height;$('outFps').value=state.output.fps;$('outAuto').checked=state.output.auto!==false;for(const id of ['outWidth','outHeight'])$(id).disabled=$('outAuto').checked;renderCanvasStatus();
   const select=$('displaySelect');select.replaceChildren();environment.displays.forEach((d,i)=>select.add(new Option(`${i+1}. ${d.label} · ${d.bounds.width}×${d.bounds.height}`,String(d.id))));
   const views=$('viewSettings');views.replaceChildren();state.views.forEach((source,i)=>{const row=document.createElement('div');row.className='view-setting';const label=document.createElement('label');label.textContent=`VIEW ${String(i+1).padStart(2,'0')}`;const select=document.createElement('select');sources.forEach(([v,l])=>select.add(new Option(l,v)));select.value=source;select.onchange=()=>{state.views[i]=select.value;mark();};row.append(label,select);views.append(row);});
   $('diagnostics').textContent=JSON.stringify({version:environment.version,render:'독립 재생 엔진 / WebGL · 운영 미리보기 10 FPS',maxTexture:engine.pgm.maxTexture,ffmpeg:environment.ffmpeg,ffprobe:environment.ffprobe,videoDecode:environment.gpu.video_decode,compositing:environment.gpu.gpu_compositing,physicalDisplays:environment.displays.length,cache:environment.cacheDir},null,2);renderOutputList();
@@ -149,37 +193,123 @@ async function init(){
  $('demoProject').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');await loadProject(await window.native.demo());status('데모 준비 완료 · GO를 차례로 눌러 레이어와 알파 합성을 확인하세요.');});
  $('packageProject').onclick=action(async()=>{status('미디어와 루프 캐시를 패키지로 복사 중…');$('packageProject').disabled=true;try{const file=await window.native.packageProject(state);status(file?'공연 패키지 저장 완료: '+file:'패키지 저장을 취소했습니다.');}finally{$('packageProject').disabled=false;}});
  $('restore').onclick=action(async()=>{if(locked)throw new Error('프로젝트를 바꾸기 전에 출력 잠금을 해제하세요.');const recovery=await window.native.recovery();if(recovery)await loadProject(recovery);else status('복구할 자동 저장본이 없습니다.');});
- $('showOutputs').onclick=action(async()=>{environment=await window.native.environment();renderSettings();$('settings').showModal();});$('closeSettings').onclick=()=>$('settings').close();
- $('applyCanvas').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');const width=Math.round(Number($('outWidth').value)),height=Math.round(Number($('outHeight').value));if(!Number.isFinite(width)||!Number.isFinite(height)||width<64||width>7680||height<64||height>4320)throw new Error('가로 64–7680, 세로 64–4320 범위를 입력하세요.');const output={width,height,fps:Number($('outFps').value)};engine.resize(output);state.output=output;renderSettings();mark();if(selected())await selectCue(selectedId);status('합성 캔버스를 변경했습니다.');});
+ $('showOutputs').onclick=action(async()=>{environment=await window.native.environment();renderSettings();$('settings').showModal();await renderAudioDevices();});$('closeSettings').onclick=()=>$('settings').close();
+ function renderCanvasStatus(){const c=engine.canvas||state.output,text=(state.output.auto!==false?'자동 · ':'')+`${c.width} × ${c.height}`;if($('canvasStatus').textContent!==text)$('canvasStatus').textContent=text;}
+ $('outAuto').onchange=()=>{for(const id of ['outWidth','outHeight'])$(id).disabled=$('outAuto').checked;};
+ $('applyCanvas').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');const auto=$('outAuto').checked,max=engine.pgm.maxTexture||16384,width=Math.round(Number($('outWidth').value)),height=Math.round(Number($('outHeight').value));if(!auto&&(!Number.isFinite(width)||!Number.isFinite(height)||width<64||width>max||height<64||height>max))throw new Error(`가로·세로 64–${max} 범위를 입력하세요.`);const output={width:auto?state.output.width:width,height:auto?state.output.height:height,fps:Number($('outFps').value),auto};await engine.resize(output);state.output=output;renderSettings();mark();if(selected())await selectCue(selectedId);status(auto?'합성 캔버스를 영상 크기 자동 맞춤으로 설정했습니다.':'합성 캔버스를 변경했습니다.');});
  $('openOutput').onclick=action(()=>openOutput($('outputSource').value));$('openMultiview').onclick=action(()=>openOutput('multiview'));
  $('duplicateCue').onclick=action(async()=>{const c=selected();if(!c)return;const index=state.cues.indexOf(c),copy={...c,id:uuid(),name:c.name+' · 복사'};state.cues.splice(index+1,0,copy);mark();await selectCue(copy.id);});
  $('deleteCue').onclick=action(async()=>{const index=state.cues.findIndex(c=>c.id===selectedId);if(index<0)return;state.cues.splice(index,1);mark();await selectCue(state.cues[Math.min(index,state.cues.length-1)]?.id||null);});
  for(const [id,delta] of [['moveUp',-1],['moveDown',1]])$(id).onclick=()=>{const index=state.cues.findIndex(c=>c.id===selectedId);if(index<0||index+delta<0||index+delta>=state.cues.length)return;[state.cues[index],state.cues[index+delta]]=[state.cues[index+delta],state.cues[index]];renderQueue();mark();};
  const edit=async()=>{
-  const c=selected();if(!c)return;const m=mediaById(c.mediaId),start=Number($('cueIn').value),end=Number($('cueOut').value);
+  const c=selected();if(!c)return;const m=mediaById(c.mediaId),mode=$('cueMode').value;let start=Number($('cueIn').value),end=Number($('cueOut').value);
+  // 전체 반복: always the whole clip.
+  if(mode==='full'&&m.kind!=='image'){start=0;end=m.duration||end;}
   if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||m.kind!=='image'&&end>m.duration+.02){inspector();throw new Error('IN은 0 이상, OUT은 IN 이후이며 영상 길이 이내여야 합니다.');}
-  const changed=c.in!==start||c.out!==end||c.mode!==$('cueMode').value;
-  Object.assign(c,{name:$('cueName').value.trim()||m.name,layer:Number($('cueLayer').value),in:start,out:end,mode:$('cueMode').value,auto:$('cueAuto').checked});if(changed)c.playbackMediaId=null;mark();await selectCue(c.id);
+  const changed=c.in!==start||c.out!==end||c.mode!==mode;
+  const dissolve=Math.min(30,Math.max(0,Number($('cueBlackBefore').value)||0)),layer=Number($('cueLayer').value);
+  // Media, range, mode or layer changes need a new READY deck. Name, auto,
+  // dissolve, colour and audio tracks apply live (also to the cue on air).
+  const reprepare=changed||layer!==c.layer;
+  Object.assign(c,{name:$('cueName').value.trim()||m.name,layer,in:start,out:end,mode,auto:$('cueAuto').checked,blackBefore:Math.round(dissolve*100)/100});if(changed)c.playbackMediaId=null;mark();
+  if(reprepare)await selectCue(c.id);else{renderQueue();inspector();}
  };
- for(const id of ['cueName','cueLayer','cueIn','cueOut','cueMode','cueAuto'])$(id).onchange=action(edit);
+ for(const id of ['cueName','cueLayer','cueIn','cueOut','cueMode','cueAuto','cueBlackBefore'])$(id).onchange=action(edit);
+ // 채도·명도: preview on PVW while dragging; also changes the cue on air.
+ for(const [id,key] of [['cueSaturation','saturation'],['cueBrightness','brightness']])$(id).oninput=()=>{const c=selected();if(!c)return;c[key]=Math.round(Number($(id).value));showColor(c.saturation??100,c.brightness??100);mark();renderQueue();};
+ $('resetColor').onclick=()=>{const c=selected();if(!c)return;c.saturation=100;c.brightness=100;showColor(100,100);mark();renderQueue();};
+ // ---- audio track editor ----
+ const commitTracks=(rerender=false)=>{mark();renderQueue();$('trackCount').textContent=String(selected()?.tracks?.length||0);if(rerender)renderTrackRows();};
+ function renderTrackRows(){
+  const c=selected(),box=$('trackRows');box.replaceChildren();$('tracksTitle').textContent=c?`오디오 트랙 · ${c.name}`:'오디오 트랙';if(!c)return;
+  const audio=state.media.filter(m=>m.kind==='audio');
+  if(!c.tracks?.length){const p=document.createElement('p');p.className='hint';p.textContent=audio.length?'트랙이 없습니다. 아래에서 BGM이나 효과음 트랙을 추가하세요.':'먼저 "오디오 파일 불러오기"로 WAV / MP3 등 오디오를 가져오세요.';box.append(p);return;}
+  const field=(label,el,cls='')=>{const l=document.createElement('label');if(cls)l.className=cls;l.append(label,el);return l;};
+  const select=(options,value)=>{const s=document.createElement('select');for(const [v,l] of options)s.add(new Option(l,v));s.value=value;return s;};
+  const number=(min,max,step,value)=>{const n=document.createElement('input');n.type='number';n.min=min;n.max=max;n.step=step;n.value=value;return n;};
+  c.tracks.forEach((t,i)=>{
+   const row=document.createElement('div');row.className='track-row';
+   const kind=select([['bgm','BGM'],['sfx','효과음']],t.kind);kind.onchange=()=>{t.kind=kind.value;commitTracks();};
+   const file=select(audio.map(m=>[m.id,(m.missing?'⚠ ':'')+m.name+(m.duration?` · ${fmt(m.duration)}`:'')]),t.mediaId);file.onchange=()=>{t.mediaId=file.value;commitTracks();};
+   const volume=number(0,100,1,Math.round((t.volume??1)*100));volume.onchange=()=>{t.volume=Math.min(100,Math.max(0,Number(volume.value)||0))/100;commitTracks();};
+   const offset=number(0,86400,.1,t.offset||0);offset.onchange=()=>{t.offset=Math.max(0,Number(offset.value)||0);commitTracks();};
+   const start=select([['cue','큐와 함께 (처음부터)'],['manual','수동 (버튼·숫자키)'],['delay','지연 (영상 재생 후 N초)']],t.start);start.onchange=()=>{t.start=start.value;commitTracks(true);};
+   const delay=number(0,86400,.1,t.delay||0);delay.disabled=t.start!=='delay';delay.onchange=()=>{t.delay=Math.max(0,Number(delay.value)||0);commitTracks();};
+   const loop=document.createElement('input');loop.type='checkbox';loop.checked=!!t.loop;loop.onchange=()=>{t.loop=loop.checked;commitTracks();};
+   const channels=document.createElement('div');channels.className='channel-picks';channels.title='체크한 스피커로만 출력 · 아무것도 체크하지 않으면 자동';
+   CHANNELS.forEach((name,ch)=>{const l=document.createElement('label');const box=document.createElement('input');box.type='checkbox';box.checked=(t.channels||[]).includes(ch);box.onchange=()=>{const set=new Set(t.channels||[]);box.checked?set.add(ch):set.delete(ch);t.channels=[...set].sort((a,b)=>a-b);auto.textContent=t.channels.length?'':'자동';commitTracks();};l.append(box,name);channels.append(l);});
+   const auto=document.createElement('span');auto.className='channel-auto';auto.textContent=t.channels?.length?'':'자동';channels.append(auto);
+   const remove=document.createElement('button');remove.className='small';remove.textContent='삭제';remove.onclick=()=>{c.tracks.splice(i,1);commitTracks(true);};
+   row.append(field(`${i+1}. 종류`,kind),field('오디오 파일',file,'wide'),field('볼륨 %',volume),field('파일 시작 위치 · 초',offset),field('시작',start),field('지연 · 초',delay),field('반복',loop,'check'),field('출력 채널 (5.1)',channels,'wide'),remove);
+   box.append(row);
+  });
+ }
+ const addTrackOfKind=async kind=>{const c=selected();if(!c)throw new Error('큐를 먼저 선택하세요.');const m=state.media.find(m=>m.kind==='audio'&&!m.missing);if(!m)throw new Error('먼저 "오디오 파일 불러오기"로 오디오를 가져오세요.');await addTrack(m,kind);renderTrackRows();};
+ $('editTracks').onclick=action(async()=>{if(!selected())return;renderTrackRows();$('tracksDialog').showModal();});
+ $('closeTracks').onclick=()=>$('tracksDialog').close();
+ $('addBgm').onclick=action(()=>addTrackOfKind('bgm'));$('addSfx').onclick=action(()=>addTrackOfKind('sfx'));
+ $('importTrack').onclick=action(async()=>{
+  const items=await window.native.importMedia();await addMedia(items);
+  const audio=items.filter(i=>!i.error&&i.kind==='audio');if(!audio.length){if(items.length)throw new Error('오디오 파일(WAV / MP3 / AAC / FLAC / OGG)을 선택하세요.');return;}
+  for(const a of audio)await addTrack(state.media.find(m=>m.path===a.path)||a);renderTrackRows();
+ });
+ // ---- on-air audio tracks: buttons + number keys ----
+ let trackPanelKey='';
+ const onAirTracks=()=>{const items=[];engine.active.forEach(d=>{if(d)for(const t of d.tracks||[])items.push({d,t});});return items;};
+ const triggerTrack=(item,action='play')=>engine.track(item.d.uid,item.t.id,action).catch(error);
+ function renderTrackPanel(){
+  const items=onAirTracks(),panel=$('trackPanel'),key=items.map(({d,t})=>d.uid+':'+t.id).join('|');
+  if(key!==trackPanelKey){trackPanelKey=key;panel.replaceChildren();
+   const head=document.createElement('span');head.className='track-head';panel.append(head);
+   items.forEach((item,i)=>{const chip=document.createElement('div');chip.className='track-chip';chip.dataset.index=i;
+    const k=document.createElement('kbd');k.textContent=i<9?String(i+1):'·';const name=document.createElement('strong');const state=document.createElement('span');state.className='track-state';
+    const play=document.createElement('button');play.className='small';play.textContent='▶';play.title='처음(시작 위치)부터 재생';play.onclick=()=>triggerTrack(onAirTracks()[i]);
+    const stop=document.createElement('button');stop.className='small';stop.textContent='■';stop.title='정지';stop.onclick=()=>triggerTrack(onAirTracks()[i],'stop');
+    chip.append(k,name,state,play,stop);panel.append(chip);});
+  }
+  const head=panel.querySelector('.track-head');if(head)head.textContent=engine.transition?`■ 블랙 디졸브 진행 중 · ${engine.transition.seconds}초`:items.length?'ON AIR 오디오':'';
+  items.forEach(({t},i)=>{const chip=panel.children[i+1];if(!chip)return;chip.classList.toggle('playing',t.playing);
+   const name=`${t.kind==='sfx'?'효과음':'BGM'} · ${t.name}`;if(chip.children[1].textContent!==name)chip.children[1].textContent=name;
+   const st=!t.loaded?'불러오는 중':t.playing?`재생 ${fmt(t.time)} / ${fmt(t.duration)}${t.loop?' · 반복':''}`:t.ended?'끝남':t.fired?'정지':t.start==='manual'?'대기 · 수동':t.start==='delay'?`대기 · ${t.delay}초 후`:'대기';
+   if(chip.children[2].textContent!==st)chip.children[2].textContent=st;});
+ }
  $('prepareLoop').onclick=action(async()=>{
-  const c=selected();if(!c||c.mode!=='pingpong')return;$('job').querySelector('h2').textContent='핑퐁 루프 준비 중';$('job').querySelector('p').textContent='선택한 구간의 정방향·역방향 영상을 로컬에서 만듭니다. 캐시는 영상 전용이며 오디오는 제거됩니다.';$('job').showModal();$('jobProgress').textContent='캐시 준비 중…';
-  try{const result=await window.native.pingpong(c.mediaId,c);state.media.push(result);c.playbackMediaId=result.id;mark();renderLibrary();await selectCue(c.id);status('핑퐁 캐시 준비 완료 · 영상 전용, 오디오는 제거됨');}finally{$('job').close();inspector();}
+  const c=selected();if(!c||c.mode!=='pingpong')return;$('job').querySelector('h2').textContent='핑퐁 파일 생성 중';$('job').querySelector('p').textContent='선택한 구간의 정방향 + 역방향 영상을 조각으로 나눠 로컬에서 만듭니다. 고해상도 영상은 몇 분 걸릴 수 있습니다. 영상 전용이며, 소리는 오디오 트랙으로 넣으세요.';$('job').showModal();$('jobProgress').textContent='준비 중…';
+  try{const result=await window.native.pingpong(c.mediaId,c);state.media.push(result);c.playbackMediaId=result.id;mark();renderLibrary();await selectCue(c.id);status('핑퐁 파일 준비 완료 · 영상 전용');}finally{$('job').close();inspector();}
  });
  $('cancelJob').onclick=()=>window.native.cancelJob();$('job').addEventListener('cancel',e=>{e.preventDefault();window.native.cancelJob();});window.native.onJob(data=>{$('jobProgress').textContent=data.text;});
  document.addEventListener('keydown',e=>{
   if(e.ctrlKey&&e.key.toLowerCase()==='s'&&!$('settings').open&&!$('job').open){e.preventDefault();document.activeElement?.blur();$('saveProject').click();return;}
-  if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('settings').open||$('job').open)return;
-  if(e.code==='Space'&&!e.repeat){e.preventDefault();action(go)();}
+  if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('settings').open||$('job').open||$('tracksDialog').open)return;
+  if(e.code==='Space'&&!e.repeat){e.preventDefault();action(go)();return;}
+  // 1–9: play the on-air audio track with that number (Shift: stop).
+  const digit=/^(Digit|Numpad)([1-9])$/.exec(e.code);if(digit&&!e.repeat&&!e.ctrlKey&&!e.altKey){const item=onAirTracks()[Number(digit[2])-1];if(item){e.preventDefault();triggerTrack(item,e.shiftKey?'stop':'play');}}
  });
  document.addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drop-active');});document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drop-active');});document.addEventListener('drop',action(async e=>{e.preventDefault();document.body.classList.remove('drop-active');const paths=window.native.droppedFiles([...e.dataTransfer.files]);if(paths.length)await addMedia(await window.native.importPaths(paths));}));
  setInterval(()=>{
-  $('fps').textContent=Math.round(engine.fps)+' FPS';$('renderInfo').textContent=engine.pgm.lastError?'GPU 오류':`출력 ${Math.round(engine.fps)} FPS · 미리보기 10 FPS`;
+  $('fps').textContent=Math.round(engine.fps)+' FPS';renderCanvasStatus();$('renderInfo').textContent=engine.pgm.lastError?'GPU 오류':`출력 ${Math.round(engine.fps)} FPS · 미리보기 10 FPS`;
   const active=engine.active.filter(Boolean);$('programTime').textContent=fmt(active.at(-1)?.time);$('previewTime').textContent=fmt(engine.prepared?.time);
   for(let i=0;i<4;i++)if($('layerName'+i))$('layerName'+i).textContent=engine.active[i]?.cue.name||'비어 있음';
   if(active.length&&active.every(d=>d.ended))$('programState').textContent='END / HOLD';
-  renderOutputList();
- },500);
+  renderOutputList();renderAudioStatus();renderTrackPanel();
+ },250);
+ function renderAudioStatus(){
+  const a=engine.audio,el=$('audioStatus');if(!a){el.textContent='AUDIO —';return;}
+  const label=a.channelCount>=6?'AUDIO 5.1':`AUDIO ${a.channelCount===2?'2.0':a.channelCount+'CH'}`;
+  if(el.textContent!==label)el.textContent=label;el.className=a.channelCount>=6?'ok':'warn';
+  el.title=a.channelCount>=6?`6채널 출력 · ${a.sampleRate}Hz`:`장치가 최대 ${a.maxChannelCount}채널입니다. Windows 스피커 구성을 5.1로 바꾸거나 5.1 장치를 선택하세요. (5.1 소스는 다운믹스됨)`;
+  if($('settings').open)$('audioInfo').textContent=`장치 최대 ${a.maxChannelCount}채널 · 출력 ${a.channelCount}채널 · ${a.sampleRate}Hz · ${a.state}${a.channelCount>=6?' · 5.1 출력 가능':' · ⚠ 5.1 아님 (다운믹스)'}${a.sinkError?' · 장치 오류: '+a.sinkError:''}`;
+ }
+ async function renderAudioDevices(){
+  const select=$('audioDevice'),current=engine.audio?.sinkId||'';
+  let devices=[];try{devices=await engine.command('audioDevices');}catch(e){error(e);}
+  select.replaceChildren(new Option('시스템 기본 장치',''));for(const d of devices)select.add(new Option(d.label,d.id));
+  select.value=devices.some(d=>d.id===current)?current:'';renderAudioStatus();
+ }
+ $('audioDevice').onchange=action(async()=>{await engine.command('setAudioSink',{id:$('audioDevice').value});renderAudioStatus();status('오디오 출력 장치를 변경했습니다 · '+$('audioDevice').selectedOptions[0].text);});
+ $('refreshAudio').onclick=action(renderAudioDevices);
+ $('audioTest').onclick=action(async()=>{$('audioTest').disabled=true;try{await engine.command('audioTest');}finally{$('audioTest').disabled=false;}});
+ engine.onAudioTest=d=>{if(d.done){status('5.1 채널 테스트 완료 · L → R → C → LFE → SL → SR 순서로 들렸는지 확인하세요.');return;}status(`채널 테스트 ${d.channel+1}/6 · ${d.name}${d.outputChannels<6?` · ⚠ 현재 ${d.outputChannels}채널 출력이라 다운믹스됩니다`:''}`);};
  $('toolsStatus').textContent=environment.ffmpeg?'FFmpeg 연결됨':'FFmpeg 없음 · 기본 재생 가능';
  renderLibrary();renderQueue();renderLayers();renderSettings();inspector();
  status('준비 완료 · 기본 오디오는 음소거입니다. 레이어에서 개별 해제할 수 있습니다.');

@@ -1,22 +1,39 @@
 import {PlaybackEngine} from './engine.js';
 import {loopMemory} from './loop-cache.js';
+import {audioContext,audioInfo,audioDevices,setAudioSink,channelTest,CHANNEL_NAMES,onAudioChange} from './audio-out.js';
 const engine=new PlaybackEngine(document.getElementById('pgm'),document.getElementById('pvw'),[],{width:1920,height:1080,fps:60});
 window.playbackEngine=engine;
 let manifest={cues:[],media:[],views:[]},locked=false,sequence=0,preparing=null,autoSerial=0,prepareSerial=0;
 const outputPool=[];let poolReady;
 const failedOutputs=new Map(),outputs=new Map(),ids=new WeakMap();let nextId=0;
-function deck(d){if(!d)return null;if(!ids.has(d))ids.set(d,++nextId);return {uid:ids.get(d),cue:d.cue,media:d.media,ready:d.ready,playing:d.playing,ended:d.ended,time:d.time,frameIndex:d.frameIndex,absoluteFrame:d.absoluteFrame,behindFrames:d.behindFrames,cache:d.cache?{frames:d.cache.frames,fps:d.cache.fps,duration:d.cache.duration}:null};}
-function snapshot(){return {sequence:++sequence,active:engine.active.map(deck),prepared:deck(engine.prepared),fps:engine.fps,running:engine.running,generation:engine.generation||0,maxTexture:engine.pgm.maxTexture,memory:{...loopMemory(),gpu:engine.pgm.gpuMemory()},output:engine.output};}
+function deck(d){if(!d)return null;if(!ids.has(d))ids.set(d,++nextId);return {uid:ids.get(d),cue:d.cue,media:d.media,ready:d.ready,playing:d.playing,ended:d.ended,time:d.time,frameIndex:d.frameIndex,absoluteFrame:d.absoluteFrame,behindFrames:d.behindFrames,fade:d.fade,stream:!!d.stream,tracks:d.tracksState(),audioChannels:d.cache?.audio?.numberOfChannels||d.media.audioChannels||0,cache:d.cache?{frames:d.cache.frames,fps:d.cache.fps,duration:d.cache.duration}:null};}
+function snapshot(){return {sequence:++sequence,active:engine.active.map(deck),prepared:deck(engine.prepared),fps:engine.fps,running:engine.running,generation:engine.generation||0,transition:engine.transition,audio:audioInfo(),maxTexture:engine.pgm.maxTexture,memory:{...loopMemory(),gpu:engine.pgm.gpuMemory()},output:engine.output,canvas:engine.canvas};}
+// Audio track files are looked up in the synced project, so on-air edits can
+// load new tracks without re-preparing the picture.
+const mediaFor=id=>manifest.media.find(m=>m.id===id)||null;
+const trackMedia=cue=>(cue?.tracks||[]).map(t=>{const m=mediaFor(t.mediaId);return m?[m.id,m.url,!!m.missing]:[t.mediaId,null,true];});
+engine.onTrackError=e=>emit('error',e.message);
+// Open the shared audio graph at startup so the operator sees the channel
+// layout before the first GO, and restore this PC's chosen output device.
+audioContext();
+try{const sink=localStorage.getItem('raon.audioSink');if(sink)setAudioSink(sink).catch(e=>emit('error',e.message+' · 기본 장치로 출력합니다.'));}catch{}
+onAudioChange(()=>emit('snapshot',snapshot()));
 const emit=(event,data)=>window.native.engineEvent({event,data});
+// Canvas follows the on-air video: windowed outputs take the new aspect,
+// fullscreen outputs keep the monitor size and letterbox.
+engine.onCanvas=size=>{emit('snapshot',snapshot());window.native.fitOutputs(size.width,size.height).catch(()=>{});};
 engine.onError=e=>emit('error',e.message);
 function assertOutputs(){if(failedOutputs.size)throw new Error('오류가 난 출력 창을 닫고 다시 연 뒤 재개하세요.');}
+// Only picture-relevant fields decide whether a READY deck can be reused;
+// colour, dissolve, name and audio-track edits are applied live by updateCue.
+const prepKey=(cue,media)=>JSON.stringify([cue.id,cue.mediaId,cue.playbackMediaId,cue.layer,cue.in,cue.out,cue.mode,media,trackMedia(cue)]);
 async function prepare(cue,media){engine.assertGPU();
- const key=JSON.stringify([cue,media]);
+ const key=prepKey(cue,media);
  if(preparing?.key===key)return preparing.promise;
  const serial=++prepareSerial;
  if(preparing){await preparing.promise.catch(()=>{});if(serial!==prepareSerial)return false;}
- if(engine.prepared&&JSON.stringify([engine.prepared.cue,engine.prepared.media])===key)return true;
- const record={key,promise:engine.prepare(cue,media)};preparing=record;
+ if(engine.prepared&&prepKey(engine.prepared.cue,engine.prepared.media)===key){engine.prepared.updateCue(cue);return true;}
+ const record={key,promise:engine.prepare(cue,media,mediaFor)};preparing=record;
  try{return await record.promise;}finally{if(preparing===record)preparing=null;}
 }
 async function go(){assertOutputs();const d=await engine.go(),generation=engine.generation||0;
@@ -60,8 +77,14 @@ async function captureOutput(key){
 window.playerShared={capture:captureOutput,outputError:(id,message)=>{failedOutputs.set(id,message);engine.hold();engine.onError(new Error(message));},subscribe:(win,render)=>{subscribers.set(win,render);return ()=>subscribers.delete(win);},frames:()=>engine.active.map(d=>d?.cache?{uid:deck(d).uid,frame:d.absoluteFrame}:null),signature:key=>key==='pgm'?engine.pgm.revision:key==='pvw'?engine.pvw.revision:(()=>{const d=engine.active[Number(key.at(-1))];return d?[deck(d).uid,d.renderKey]:null;})(),source:key=>engine.source(key),views:()=>manifest.views,sourceLabel:key=>({pgm:'PGM',pvw:'PVW',layer0:'레이어 01',layer1:'레이어 02',layer2:'레이어 03',layer3:'레이어 04'}[key]||key),outputFullscreen:(id,full)=>window.native.outputFullscreen(id,full),info:()=>({output:engine.output,fps:engine.fps})};
 const methods={
  init:async({layers,output})=>{engine.layers=layers;engine.resize(output);await poolReady;},
- sync:({state,lock})=>{manifest=state;locked=lock;engine.layers=state.layers;engine.active.forEach((d,i)=>d?.setMuted(state.layers[i].mute));},
+ sync:({state,lock})=>{manifest=state;locked=lock;engine.layers=state.layers;const byId=new Map(state.cues.map(c=>[c.id,c]));engine.active.forEach((d,i)=>{d?.setMuted(state.layers[i].mute);d?.updateCue(byId.get(d.cue.id));});engine.prepared?.updateCue(byId.get(engine.prepared.cue.id));},
  prepare:({cue,media})=>prepare(cue,media),
+ // Manual trigger of an on-air audio track (button or number key).
+ track:({uid,trackId,action})=>{const d=engine.active.find(d=>d&&ids.get(d)===uid);if(!d)throw new Error('송출 중인 큐가 아닙니다.');d.trigger(trackId,action);return true;},
+ audioInfo:()=>audioInfo(),
+ audioDevices:()=>audioDevices(),
+ setAudioSink:async({id})=>{const info=await setAudioSink(id);try{if(id)localStorage.setItem('raon.audioSink',id);else localStorage.removeItem('raon.audioSink');}catch{}return info;},
+ audioTest:async()=>{const ok=await channelTest((ch,n)=>emit('audioTest',{channel:ch,name:CHANNEL_NAMES[ch],outputChannels:n}));emit('audioTest',{done:true});return ok;},
  go:async()=>deck(await go()),
  hold:()=>{++autoSerial;engine.hold();},resume:()=>{assertOutputs();engine.resume();},
  black:()=>{++autoSerial;engine.black();for(const w of outputs.values())if(!w.closed)w.forceBlack?.();},clearPreview:()=>{++prepareSerial;engine.clearPreview();},
@@ -73,7 +96,7 @@ const methods={
  openOutput:async({id,source,display,fullscreen})=>{engine.assertGPU();
   await poolReady;const entry=outputPool.find(p=>!p.id);if(!entry)throw new Error('독립 출력 창은 최대 10개입니다.');
   entry.id=id;outputs.set(id,entry.w);entry.w.configureOutput({id,source});
-  try{await window.native.configureOutput(entry.pool,display,fullscreen,true);}catch(e){entry.w.disableOutput();entry.id=null;outputs.delete(id);throw e;}return true;
+  try{await window.native.configureOutput(entry.pool,display,fullscreen,true,source==='multiview'?null:engine.canvas);}catch(e){entry.w.disableOutput();entry.id=null;outputs.delete(id);throw e;}return true;
  },
  closeOutput:async({id})=>{failedOutputs.delete(id);const p=outputPool.find(p=>p.id===id);if(p){p.w.disableOutput();p.id=null;outputs.delete(id);await window.native.configureOutput(p.pool,null,false,false);emit('outputClosed',id);}},
 

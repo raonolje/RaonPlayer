@@ -1,8 +1,9 @@
 // Prepare reusable VideoFrames from a bounded streaming buffer. Repeated
 // playback does not allocate/copy an entire picture on every render tick.
+import {audioContext} from './audio-out.js';
 const caches=new Map(),budget=1024*1024*1024;
-let reserved=0,context;
-export const loopAudio=()=>context??=new AudioContext({sampleRate:48000});
+let reserved=0;
+export const loopAudio=audioContext;
 async function readBytes(url,size){
  const response=await fetch(url);if(!response.ok)throw new Error('반복 캐시를 읽지 못했습니다.');
  const bytes=new Uint8Array(size),reader=response.body.getReader();let offset=0;
@@ -31,7 +32,7 @@ export async function acquireLoop(media,cue,outputFps=60){
    if(reserved+entry.bytes>budget){entry.bytes=0;throw new Error('활성 영상과 다음 큐의 무공백 캐시 합계가 1 GiB를 초과합니다. 반복 구간을 줄이세요.');}
    reserved+=entry.bytes;
    const frames=await readFrames(plan,entry);let audio=null;
-   if(plan.audioUrl){const bytes=await readBytes(plan.audioUrl,plan.audioBytes),samples=new Float32Array(bytes.buffer);audio=loopAudio().createBuffer(2,samples.length/2,48000);for(let c=0;c<2;c++){const channel=audio.getChannelData(c);for(let i=0;i<channel.length;i++)channel[i]=samples[i*2+c];}}
+   if(plan.audioUrl){const bytes=await readBytes(plan.audioUrl,plan.audioBytes),samples=new Float32Array(bytes.buffer),channels=plan.audioChannels||2;audio=loopAudio().createBuffer(channels,samples.length/channels,48000);for(let c=0;c<channels;c++){const channel=audio.getChannelData(c);for(let i=0;i<channel.length;i++)channel[i]=samples[i*channels+c];}}
    return {...plan,framesData:frames,audio};
   })();
  }

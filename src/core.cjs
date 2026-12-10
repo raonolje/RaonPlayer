@@ -1,7 +1,16 @@
 const path = require('node:path');
 const MAX_VIEWS = 10;
 const MAX_LAYERS = 4;
-const MODES = new Set(['once', 'loop', 'pingpong']);
+// once: play and hold the end · full: loop the whole clip (start→end)
+// loop: loop IN→OUT · pingpong: forward+reverse rendered file, looped
+const MODES = new Set(['once', 'full', 'loop', 'pingpong']);
+const TRACK_STARTS = new Set(['cue', 'manual', 'delay']);
+const MAX_TRACKS = 8;
+const MAX_PINGPONG = 120;
+const MAX_DISSOLVE = 30;
+const MAX_CANVAS = 16384;
+// Loop PCM keeps 5.1 (6 channels) for multichannel sources, stereo otherwise.
+const loopAudioChannels = media => (Number(media.audioChannels) > 2 ? 6 : 2);
 function finite(value, min, max, fallback) {
   const n = Number(value);
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
@@ -32,26 +41,54 @@ function normalizeProject(input, baseDir) {
     return { id: c.id.slice(0,80), name: String(c.name || '큐').slice(0,256), mediaId: c.mediaId,
       playbackMediaId: ids.has(c.playbackMediaId) ? c.playbackMediaId : null,
       layer: Math.round(finite(c.layer,0,3,0)), in: finite(c.in,0,86400,0), out: finite(c.out,0,86400,0),
-      mode: MODES.has(c.mode) ? c.mode : 'once', auto: !!c.auto };
+      mode: MODES.has(c.mode) ? c.mode : 'once', auto: !!c.auto,
+      // Audio tracks (BGM / SFX): run independently of the picture loop and
+      // stop when the next video replaces this cue on its layer.
+      tracks: normalizeTracks(c, ids),
+      // Per-cue picture adjustment in percent (100 = unchanged).
+      saturation: Math.round(finite(c.saturation,0,200,100)), brightness: Math.round(finite(c.brightness,0,200,100)),
+      // Seconds to dissolve the current picture on this cue's layer to black
+      // before this cue starts (0 = cut).
+      blackBefore: Math.round(finite(c.blackBefore,0,MAX_DISSOLVE,0)*100)/100 };
   });
   const layers = Array.from({length:4},(_,i) => {
     const l = input.layers?.[i] || {};
     return { opacity: finite(l.opacity,0,1,1), x:finite(l.x,-16384,16384,0), y:finite(l.y,-16384,16384,0), scale:finite(l.scale,0.05,4,1), fit:['contain','cover','stretch'].includes(l.fit)?l.fit:'contain', mute:l.mute!==false, enabled:l.enabled!==false };
   });
-  const output = { width:Math.round(finite(input.output?.width,64,7680,1920)),height:Math.round(finite(input.output?.height,64,4320,1080)),fps:input.output?.fps===30?30:60 };
+  // auto (default): canvas follows the on-air video's native size.
+  const output = { width:Math.round(finite(input.output?.width,64,MAX_CANVAS,1920)),height:Math.round(finite(input.output?.height,64,MAX_CANVAS,1080)),fps:input.output?.fps===30?30:60,auto:input.output?.auto!==false };
   const allowed=['pgm','pvw','layer0','layer1','layer2','layer3'];
   const views=Array.from({length:MAX_VIEWS},(_,i)=>allowed.includes(input.views?.[i])?input.views[i]:(i===0?'pgm':i===1?'pvw':`layer${(i-2)%4}`));
   return { schema:'raon-player/1',name:String(input.name||'새 공연').slice(0,100),media,cues,layers,output,views };
 }
-function cachePlan(media, cue, budget=1024*1024*1024) {
+function normalizeTracks(c, ids) {
+  // Legacy v0.12 single BGM fields become one BGM track.
+  const source = Array.isArray(c.tracks) ? c.tracks : (ids.has(c.bgmMediaId) ? [{ id:'bgm', mediaId:c.bgmMediaId, kind:'bgm', volume:c.bgmVolume, loop:c.bgmLoop, start:'cue' }] : []);
+  const used = new Set();
+  return source.filter(t => t && ids.has(t.mediaId)).slice(0, MAX_TRACKS).map((t, i) => {
+    let id = typeof t.id === 'string' && /^[\w-]{1,80}$/.test(t.id) ? t.id : 't' + i;
+    while (used.has(id)) id = (id + 'x').slice(-80);
+    used.add(id);
+    const kind = t.kind === 'sfx' ? 'sfx' : 'bgm';
+    return { id, mediaId:t.mediaId, kind, volume:finite(t.volume,0,1,1), loop:!!t.loop,
+      // offset: where playback starts inside the audio file (seconds).
+      offset:finite(t.offset,0,86400,0),
+      // start: with the cue / manual trigger / after a delay of video play time.
+      start: TRACK_STARTS.has(t.start) ? t.start : (kind === 'sfx' ? 'manual' : 'cue'), delay:finite(t.delay,0,86400,0),
+      // channels: 5.1 speaker indexes (0 L,1 R,2 C,3 LFE,4 SL,5 SR); empty = automatic.
+      channels:[...new Set((Array.isArray(t.channels) ? t.channels : []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < 6))].sort((a,b) => a - b) };
+  });
+}
+// Pingpong files are rendered to disk in chunks and played back by streaming,
+// so the length is no longer limited by decoded-frame memory.
+function cachePlan(media, cue) {
   if(!Number.isFinite(media.width)||!Number.isFinite(media.height)||media.width<1||media.height<1||!Number.isFinite(media.duration)||media.duration<=0)throw new Error('FFprobe로 영상 크기와 길이를 먼저 확인해야 합니다.');
   const fps=Math.min(60,Math.max(1,media.fps || 30));
   const start=finite(cue.in,0,media.duration,0), end=finite(cue.out,0,media.duration,media.duration);
   const frames=Math.round((end-start)*fps);
   if (media.kind!=='video' || frames<3 || end<=start) throw new Error('핑퐁 구간은 3프레임 이상인 영상이어야 합니다.');
-  const estimatedBytes=media.width*media.height*4*frames;
-  if (end-start>12 || estimatedBytes>budget) throw new Error('핑퐁 구간이 캐시 예산(12초 / 비압축 추정 1 GiB)을 초과합니다. 구간을 줄여 주세요.');
-  return { start, end, fps, frames, duration:(frames*2-2)/fps, estimatedBytes };
+  if (end-start>MAX_PINGPONG) throw new Error(`핑퐁 구간은 최대 ${MAX_PINGPONG}초입니다. 구간을 줄여 주세요.`);
+  return { start, end, fps, frames, duration:(frames*2-2)/fps };
 }
 function loopFramePlan(media,cue,budget=1024*1024*1024){
  if(media.kind!=='video'||![media.width,media.height,media.duration].every(n=>Number.isFinite(n)&&n>0))throw new Error('반복 프레임을 준비할 영상 정보가 없습니다.');
@@ -59,8 +96,9 @@ function loopFramePlan(media,cue,budget=1024*1024*1024){
  const fps=Math.min(60,Math.max(1,media.fps||30)),frames=Math.round((end-start)*fps);
  if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end>media.duration+.001||frames<1||end<=start)throw new Error('반복 IN / OUT 구간을 확인하세요.');
  const chroma=Math.ceil(media.width/2)*Math.ceil(media.height/2),frameBytes=media.width*media.height*(media.alpha?2:1)+2*chroma;
- const bytes=frameBytes*frames,audioBytes=media.hasAudio?Math.ceil(frames/fps*48000)*8:0;
+ const audioChannels=media.hasAudio?loopAudioChannels(media):0;
+ const bytes=frameBytes*frames,audioBytes=media.hasAudio?Math.ceil(frames/fps*48000)*4*audioChannels:0;
  if(bytes+audioBytes>budget)throw new Error('무공백 반복 프레임 캐시가 1 GiB 한도를 초과합니다. 반복 구간을 줄이세요.');
- return {start,end,fps,frames,width:media.width,height:media.height,frameBytes,bytes,audioBytes,duration:frames/fps,format:media.alpha?'I420A':'I420'};
+ return {start,end,fps,frames,width:media.width,height:media.height,frameBytes,bytes,audioBytes,audioChannels,duration:frames/fps,format:media.alpha?'I420A':'I420'};
 }
-module.exports={MAX_VIEWS,MAX_LAYERS,finite,parseRange,normalizeProject,cachePlan,loopFramePlan};
+module.exports={MAX_VIEWS,MAX_LAYERS,MAX_DISSOLVE,finite,parseRange,normalizeProject,cachePlan,loopFramePlan,loopAudioChannels};

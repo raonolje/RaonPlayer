@@ -1,7 +1,7 @@
 {
   "name": "raon-local-player",
   "productName": "Raon Local Player",
-  "version": "0.11.0",
+  "version": "0.13.0",
   "description": "Offline multi-layer video cue player",
   "private": true,
   "type": "module",
@@ -14,10 +14,12 @@
     "test:loops": "node tests/isolation-stress.e2e.mjs",
     "test:hard": "node tests/isolation-functional.e2e.mjs",
     "test:soak": "node tests/isolation-stress.e2e.mjs",
-    "package": "electron-packager . RaonLocalPlayer --platform=win32 --arch=x64 --out=../player-windows-v0.11 --icon=src/assets/raon-player.ico --asar.unpackDir=src/demo --overwrite --ignore=^/tests --ignore=^/work",
+    "package": "electron-packager . RaonLocalPlayer --platform=win32 --arch=x64 --out=../player-windows-v0.12 --icon=src/assets/raon-player.ico --asar.unpackDir=src/demo --overwrite --ignore=^/tests --ignore=^/work",
     "test:extreme": "node tests/isolation-stress.e2e.mjs",
     "test:preview": "node tests/preview-pipeline.e2e.mjs",
-    "test:pressure": "node tests/cache-pressure.e2e.mjs"
+    "test:pressure": "node tests/cache-pressure.e2e.mjs",
+    "package:portable": "node scripts/build-portable.mjs",
+    "test:v012": "node tests/bgm-dissolve-51.e2e.mjs"
   },
   "devDependencies": {
     "@electron/packager": "19.0.1",
