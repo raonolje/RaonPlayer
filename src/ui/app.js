@@ -22,6 +22,10 @@ async function init(){
  await engine.init();engine.sync(state,locked);
  const selected=()=>state.cues.find(c=>c.id===selectedId);
  const mediaById=id=>state.media.find(m=>m.id===id);
+ // Codecs Chromium plays without help. Others (H.265 needs a hardware decoder,
+ // ProRes/DNx/MPEG-2 are not supported) are offered for batch conversion.
+ const PLAYABLE=new Set(['h264','vp9','vp8','av1']);
+ const needsCompat=m=>m.kind==='video'&&!m.missing&&!m.cache&&!m.sourceId&&!m.name.startsWith('↔ ')&&!!m.codec&&!PLAYABLE.has(String(m.codec).toLowerCase())&&!state.media.some(x=>x.sourceId===m.id);
  const activeIds=()=>new Set(engine.active.filter(Boolean).map(d=>d.cue.id));
  let queueOrder=null;const queueRows=new Map();
  const status=(message,error=false)=>{$('statusMessage').textContent=message;$('statusMessage').className=error?'error':'';};
@@ -62,6 +66,7 @@ async function init(){
    });actions.append(convert);}
    item.append(title,info,actions);list.append(item);
   });$('mediaCount').textContent=state.media.filter(m=>!m.cache&&!m.name.startsWith('↔ ')).length+'개 파일';
+  const compat=state.media.filter(needsCompat).length;$('transcodeAll').textContent=compat?`호환 변환 일괄 (${compat})`:'호환 변환 일괄';$('transcodeAll').disabled=!compat||!environment.ffmpeg;
  }
  function renderQueue(){
   const body=$('cueList'),order=state.cues.map(c=>c.id).join('|'),live=activeIds();
@@ -283,6 +288,27 @@ async function init(){
  function attachPingpong(c,result){const existing=state.media.find(m=>m.path===result.path);if(existing)c.playbackMediaId=existing.id;else{state.media.push(result);c.playbackMediaId=result.id;}}
  // 핑퐁 일괄 생성: every pingpong cue without a file, one after another.
  let jobPrefix='',batchCancelled=false;
+ // 호환 변환 일괄: convert every video that needs it, then point its cues at
+ // the compatible copy (in/out, tracks, colour unchanged; original file kept).
+ $('transcodeAll').onclick=action(async()=>{
+  if(!environment.ffmpeg)throw new Error('호환 변환에는 FFmpeg가 필요합니다.');
+  const targets=state.media.filter(needsCompat);if(!targets.length){status('변환이 필요한 영상이 없습니다.');return;}
+  if(!confirm(`영상 ${targets.length}개를 호환 포맷(H.264 MP4 / 알파는 VP9 WebM)으로 변환합니다.\n오디오 채널은 유지됩니다(5.1 → AAC 640k).\n끝나면 그 영상을 쓰던 큐가 호환본을 쓰도록 바뀝니다. 원본 파일은 그대로 둡니다.\n\n진행할까요?`))return;
+  $('job').querySelector('h2').textContent=`호환 변환 일괄 · ${targets.length}개`;$('job').querySelector('p').textContent='원본은 그대로 두고 호환본을 차례로 만듭니다. 이미 변환한 파일은 바로 넘어갑니다.';
+  batchCancelled=false;$('job').showModal();const failed=[];let done=0,moved=0;const before=selected()?.mediaId;
+  try{
+   for(const [i,m] of targets.entries()){
+    if(batchCancelled)break;jobPrefix=`${i+1}/${targets.length} · ${m.name}`;$('jobProgress').textContent=jobPrefix+' · 준비 중…';
+    try{
+     const result=await window.native.transcode(m.id);let copy=state.media.find(x=>x.path===result.path);if(!copy){state.media.push(result);copy=result;}
+     for(const c of state.cues)if(c.mediaId===m.id){c.mediaId=copy.id;moved++;}
+     done++;mark();renderLibrary();renderQueue();
+    }catch(e){if(batchCancelled)break;failed.push(`${m.name}: ${e.message.replace(/^Error invoking remote method 'transcode': (Error: )?/,'')}`);}
+   }
+  }finally{jobPrefix='';$('job').close();renderLibrary();renderQueue();inspector();}
+  const sel=selected();if(sel&&sel.mediaId!==before)await selectCue(sel.id);
+  status(batchCancelled?`호환 변환 일괄을 취소했습니다 · ${done}개 완료`:failed.length?`호환 변환 ${done}개 완료(큐 ${moved}개 전환), ${failed.length}개 실패 · ${failed.join(' / ')}`:`호환 변환 ${done}개 완료 · 큐 ${moved}개가 호환본으로 바뀌었습니다.`,!!failed.length);
+ });
  $('pingpongAll').onclick=action(async()=>{
   if(!environment.ffmpeg)throw new Error('핑퐁 파일을 만들려면 FFmpeg가 필요합니다.');
   const targets=state.cues.filter(c=>c.mode==='pingpong'&&!c.playbackMediaId&&!mediaById(c.mediaId)?.missing);
@@ -315,6 +341,30 @@ async function init(){
   if(active.length&&active.every(d=>d.ended))$('programState').textContent='END / HOLD';
   renderOutputList();renderAudioStatus();renderTrackPanel();
  },250);
+ // ---- 5.1 audio meter (10 Hz) ----
+ const meterBars=CHANNELS.map(name=>{const ch=document.createElement('div');ch.className='meter-ch';const track=document.createElement('div');track.className='meter-track';const fill=document.createElement('div');fill.className='meter-fill';const peak=document.createElement('div');peak.className='meter-peak';track.append(fill,peak);const label=document.createElement('span');label.textContent=name;const db=document.createElement('small');ch.append(track,label,db);$('meterBars').append(ch);return {fill,peak,db,hold:-100,holdAt:0};});
+ const meterPct=db=>Math.max(0,Math.min(100,(db+60)/60*100));
+ function renderMeter(){
+  const a=engine.audio,levels=a?.levels,now=performance.now();
+  const mode=!a?'—':a.channelCount>=6?'5.1 출력':`장치 ${a.channelCount}ch · 다운믹스`;if($('meterMode').textContent!==mode){$('meterMode').textContent=mode;$('meterMode').className=a?.channelCount>=6?'ok':'warn';}
+  meterBars.forEach((m,i)=>{const l=levels?.[i]||{rms:-100,peak:-100};
+   if(l.peak>=m.hold||now-m.holdAt>1500){m.hold=l.peak;m.holdAt=now;}
+   m.fill.style.height=meterPct(l.rms)+'%';m.peak.style.bottom=`calc(${meterPct(m.hold)}% - 2px)`;
+   const text=m.hold>-60?String(Math.round(m.hold)):'';if(m.db.textContent!==text)m.db.textContent=text;});
+ }
+ // ---- PGM timeline + speed (top-most on-air video) ----
+ let scrubbing=false;
+ const mainDeck=()=>engine.active.filter(Boolean).at(-1);
+ const seekTime=d=>d.in+(d.out-d.in)*Number($('pgmSeek').value)/1000;
+ $('pgmSeek').addEventListener('pointerdown',()=>{scrubbing=true;});
+ $('pgmSeek').addEventListener('input',()=>{scrubbing=true;const d=mainDeck();if(d)$('programTime').textContent=fmt(seekTime(d));});
+ $('pgmSeek').addEventListener('change',action(async()=>{const d=mainDeck();try{if(d)await engine.command('seek',{uid:d.uid,time:seekTime(d)});}finally{scrubbing=false;}}));
+ $('pgmRate').onchange=action(async()=>{const d=mainDeck();if(d){const r=await engine.command('rate',{uid:d.uid,rate:Number($('pgmRate').value)});status(`재생 속도 ${r}× · ${d.cue.name} (오디오 트랙은 정상 속도)`);}});
+ function renderScrub(){
+  const d=mainDeck(),off=!d||locked||!(d.out>d.in);$('pgmSeek').disabled=off;$('pgmRate').disabled=off;
+  if(!scrubbing){$('pgmSeek').value=d&&d.out>d.in?Math.round(Math.max(0,Math.min(1,(d.time-d.in)/(d.out-d.in)))*1000):0;const r=String(d?.rate||1);if($('pgmRate').value!==r)$('pgmRate').value=r;}
+ }
+ setInterval(()=>{renderMeter();renderScrub();},100);
  function renderAudioStatus(){
   const a=engine.audio,el=$('audioStatus');if(!a){el.textContent='AUDIO —';return;}
   const label=a.channelCount>=6?'AUDIO 5.1':`AUDIO ${a.channelCount===2?'2.0':a.channelCount+'CH'}`;

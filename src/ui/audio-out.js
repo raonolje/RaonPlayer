@@ -21,6 +21,25 @@ export function audioContext(){
  return context;
 }
 export const onAudioChange=f=>{listeners.add(f);return ()=>listeners.delete(f);};
+// Master 5.1 bus: every source ends here. It is always 6 channels (stereo is
+// up-mixed to L/R only), feeds the device, and is metered per channel — so
+// the meter shows the 5.1 signal even when the device downmixes to stereo.
+let bus=null,meter=null;
+export function audioBus(){
+ const c=audioContext();
+ if(!bus){
+  bus=c.createGain();bus.channelCount=6;bus.channelCountMode='explicit';bus.channelInterpretation='speakers';bus.connect(c.destination);
+  const split=c.createChannelSplitter(6);bus.connect(split);
+  meter=Array.from({length:6},(_,i)=>{const a=c.createAnalyser();a.fftSize=2048;split.connect(a,i);return {a,buf:new Float32Array(a.fftSize)};});
+ }
+ return bus;
+}
+const toDb=x=>x>1e-5?Math.round(200*Math.log10(x))/10:-100;
+// Per-channel RMS and peak in dBFS (L R C LFE SL SR).
+export function audioLevels(){
+ if(!meter)return null;
+ return meter.map(m=>{m.a.getFloatTimeDomainData(m.buf);let sum=0,peak=0;for(const v of m.buf){sum+=v*v;const x=v<0?-v:v;if(x>peak)peak=x;}return {rms:toDb(Math.sqrt(sum/m.buf.length)),peak:toDb(peak)};});
+}
 export async function setAudioSink(id){
  const c=audioContext();
  if(typeof c.setSinkId!=='function')throw new Error('이 실행 환경은 오디오 장치 선택을 지원하지 않습니다.');
@@ -44,7 +63,7 @@ export async function channelTest(onChannel=()=>{}){
  const c=audioContext();await c.resume();
  if(testing)testing.cancel();
  const n=c.destination.channelCount,merger=c.createChannelMerger(6);merger.channelInterpretation='discrete';
- merger.connect(c.destination);
+ merger.connect(audioBus());
  let cancelled=false;const nodes=[];
  testing={cancel(){cancelled=true;for(const o of nodes){try{o.stop();}catch{}}}};
  try{

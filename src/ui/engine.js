@@ -1,4 +1,5 @@
 import {acquireLoop,loopAudio} from './loop-cache.js';
+import {audioBus} from './audio-out.js';
 const waitEvent=(element,event,timeout=20000)=>new Promise((resolve,reject)=>{
  const onEvent=()=>{cleanup();resolve();},onError=()=>{cleanup();reject(new Error('재생할 수 없는 미디어입니다. MP4(H.264) 또는 WebM(VP9)으로 변환해 주세요.'));};
  const timer=setTimeout(()=>{cleanup();reject(new Error('미디어 준비 시간을 초과했습니다.'));},timeout);
@@ -46,7 +47,7 @@ export class Deck {
  get brightness(){return (this.cue.brightness??100)/100;}
  // Every audio source of this deck (video audio + tracks) ends in one fader so a
  // black dissolve fades picture and sound together.
- ensureFader(){if(!this.fader){const c=loopAudio();this.fader=c.createGain();this.fader.connect(c.destination);}return this.fader;}
+ ensureFader(){if(!this.fader){const c=loopAudio();this.fader=c.createGain();this.fader.connect(audioBus());}return this.fader;}
  // ---- audio tracks (BGM / SFX) ----
  async syncTracks(specs=this.cue.tracks||[],{strict=false}={}){
   const want=new Map(specs.map(s=>[s.id,s]));
@@ -150,7 +151,7 @@ export class Deck {
  // AudioContext.currentTime advances in device-sized blocks on some Windows
  // outputs. Use the monotonic render clock for video instead of quantizing
  // a 60fps picture to those blocks.
- get elapsed(){return this.offset+(this.playing?Math.max(0,(performance.now()-this.visualEpoch)/1000):0);}
+ get elapsed(){return this.offset+(this.playing?Math.max(0,(performance.now()-this.visualEpoch)/1000)*this.rate:0);}
  get time(){return this.cache?this.in+(this.elapsed%this.cache.duration):this.media.kind==='image'?this.imageTime:this.element?.currentTime||0;}
  get width(){return this.cache?.width||this.element?.videoWidth||this.element?.naturalWidth||1;}
  get height(){return this.cache?.height||this.element?.videoHeight||this.element?.naturalHeight||1;}
@@ -174,7 +175,7 @@ export class Deck {
    if(this.playing){this.setMuted(muted);this.resumeTracks();return;}
    const context=loopAudio();await context.resume();if(this.disposed||serial!==this.playSerial)return;
    this.audioEpoch=context.currentTime;this.visualEpoch=performance.now();this.playing=true;this.ended=false;this.lastTick=null;this.setMuted(muted);
-   if(this.cache.audio){const source=context.createBufferSource(),gain=context.createGain();source.buffer=this.cache.audio;source.loop=true;source.loopEnd=this.cache.duration;gain.gain.value=muted?0:1;source.connect(gain).connect(this.ensureFader());source.start(this.audioEpoch,this.offset%this.cache.duration);this.audioSource=source;this.loopGain=gain;}
+   this.startLoopAudio(muted);
    // Audio tracks are independent of the picture loop: they keep running across wraps.
    this.fireCueTracks();this.resumeTracks();
    return;
@@ -182,8 +183,30 @@ export class Deck {
   this.playing=true;this.ended=false;this.lastTick=null;this.started=performance.now()-this.imageTime*1000;if(this.media.kind!=='image'){if(this.gain)await loopAudio().resume();this.setMuted(muted);await this.element.play();}
   if(!this.disposed&&serial===this.playSerial){this.fireCueTracks();this.resumeTracks();}
  }
+ startLoopAudio(muted=this.muted){
+  if(!this.cache?.audio)return;const context=loopAudio(),source=context.createBufferSource(),gain=context.createGain();
+  source.buffer=this.cache.audio;source.loop=true;source.loopEnd=this.cache.duration;source.playbackRate.value=this.rate;gain.gain.value=muted?0:1;
+  source.connect(gain).connect(this.ensureFader());source.start(context.currentTime,this.offset%this.cache.duration);this.audioSource=source;this.loopGain=gain;
+ }
+ stopLoopAudio(){this.audioSource?.stop();this.audioSource?.disconnect();this.loopGain?.disconnect();this.audioSource=null;this.loopGain=null;}
+ // Playback speed of the picture (and its own audio). Audio tracks keep normal speed.
+ get rate(){return this._rate||1;}
+ setRate(r){
+  r=Math.min(2,Math.max(.25,Number(r)||1));
+  if(this.cache){if(this.playing){this.offset=this.elapsed;this.visualEpoch=performance.now();}this._rate=r;if(this.audioSource)this.audioSource.playbackRate.value=r;return r;}
+  this._rate=r;for(const v of [this.element,this.standby])if(v instanceof HTMLMediaElement){v.preservesPitch=true;v.playbackRate=r;}return r;
+ }
+ // Jump to a time inside IN–OUT while on air (or paused).
+ seek(t){
+  if(!this.ready||this.disposed)return;t=Math.min(this.out-.02,Math.max(this.in,Number(t)||0));
+  if(this.cache){const rel=t-this.in;this.offset=rel;if(this.playing){this.visualEpoch=performance.now();this.stopLoopAudio();this.startLoopAudio();}const f=Math.floor(rel*this.cache.fps);this.absoluteFrame=f-1;this.updateFrame(f);return;}
+  if(this.media.kind==='image'){this.imageTime=t;this.started=performance.now()-t*1000;return;}
+  this.element.currentTime=t;
+  // A once-cue holding its last frame plays on from the new position.
+  if(this.ended){this.ended=false;this.play(this.muted).catch(()=>{});}
+ }
  // keepAudio: a once-cue reaching its end holds the last frame while its audio tracks continue.
- pause(keepAudio=false){++this.playSerial;if(this.cache&&this.playing)this.offset=this.elapsed;this.playing=false;this.lastTick=null;this.audioSource?.stop();this.audioSource?.disconnect();this.loopGain?.disconnect();this.audioSource=null;this.loopGain=null;if(this.media.kind!=='image')this.element?.pause();if(!keepAudio)this.pauseTracks();}
+ pause(keepAudio=false){++this.playSerial;if(this.cache&&this.playing)this.offset=this.elapsed;this.playing=false;this.lastTick=null;this.stopLoopAudio();if(this.media.kind!=='image')this.element?.pause();if(!keepAudio)this.pauseTracks();}
  tick(now){
   if(!this.ready||!this.playing)return false;
   this.advanceClock(now);
@@ -192,7 +215,7 @@ export class Deck {
    // Preserve frame order through the wrap even if a timer is a little late.
    // The render scheduler catches up with short ticks rather than dropping a
    // cached end/start frame. Sustained overload is reported, not hidden.
-   const frame=Math.min(target,this.absoluteFrame+1);this.behindFrames=target-frame;
+   const frame=this.rate>1?Math.max(target,this.absoluteFrame):Math.min(target,this.absoluteFrame+1);this.behindFrames=target-frame;
    if(this.behindFrames/this.cache.fps>.25){
     this.overloadSince??=performance.now();
     if(performance.now()-this.overloadSince>=1000){this.offset=this.absoluteFrame/this.cache.fps;this.visualEpoch=performance.now();this.behindFrames=0;this.overloadSince=null;throw new Error('반복 출력의 250ms 이상 지연이 1초간 지속되었습니다. 출력 해상도나 레이어 부하를 줄이세요.');}

@@ -20,6 +20,9 @@ const sfx=make('sfx-silent.wav',['-f','lavfi','-i','anullsrc=r=48000:cl=stereo',
 const big=make('green-4k.mp4',['-f','lavfi','-i','color=c=green:s=3840x2160:r=30:d=2','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p']);
 // Brightness rises every frame, so the pingpong file's frame order can be checked.
 const ramp=make('ramp-4k.mp4',['-f','lavfi','-i','color=c=white:s=3840x2160:r=30:d=3,fade=t=in:st=0:d=3','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p']);
+// H.265 + 5.1 source for 호환 변환 일괄.
+// Loud 6-channel noise (converted only, never played): AAC needs its full bitrate for it.
+const hevc=make('hevc-51.mp4',['-f','lavfi','-i','color=c=yellow:s=320x180:r=30:d=2','-f','lavfi','-i','aevalsrc=0.6*(random(0)-0.5)|0.6*(random(1)-0.5)|0.6*(random(2)-0.5)|0.6*(random(3)-0.5)|0.6*(random(4)-0.5)|0.6*(random(5)-0.5):c=5.1:s=48000:d=2','-c:v','libx265','-tag:v','hvc1','-pix_fmt','yuv420p','-c:a','aac','-ac','6','-shortest']);
 const profile=`--user-data-dir=${path.join(out,'profile')}`;
 // HARD_EXE=<path to RaonLocalPlayer.exe> tests a packaged build instead of the source tree.
 const app=await electron.launch({...process.env.HARD_EXE?{executablePath:path.resolve(process.env.HARD_EXE),args:[profile]}:{args:[root,profile]},env:{...process.env,PLAYER_TEST:'1'},timeout:30000});
@@ -56,6 +59,10 @@ try{
  const live=await host.evaluate(()=>{const d=window.playbackEngine.active[0],b=d.tracks.get('bgm').el,s=d.tracks.get('door').el;window.__trackEls=[b,s];return {cycle:d.cycle,bgmTime:b.currentTime,bgmPlaying:!b.paused,sfxPlaying:!s.paused};});
  assert.ok(live.cycle>=1,'loop did not wrap: '+JSON.stringify(live));assert.ok(live.bgmPlaying);assert.ok(live.bgmTime>5.9,'BGM offset/continuity: '+JSON.stringify(live));assert.ok(!live.sfxPlaying,'manual SFX started by itself');
  checks.push(`picture looped ${live.cycle}x; BGM started at offset 3 s and kept flowing (${live.bgmTime.toFixed(2)} s); manual SFX waited`);
+ // 5.1 meter: the loop clip has a different quiet tone on each of its 6 channels.
+ const levels=await page.evaluate(()=>window.playerDiagnostics.getEngine().audio?.levels);
+ assert.equal(levels?.length,6);assert.ok(levels.every(l=>l.rms>-75&&l.rms<-40),'meter levels '+JSON.stringify(levels));
+ checks.push(`5.1 meter shows all 6 channels: ${levels.map(l=>l.rms).join(' / ')} dBFS`);
  // Manual trigger (what the ▶ button / number key sends).
  const uid=await page.evaluate(()=>window.playerDiagnostics.getEngine().active[0].uid);
  await page.evaluate(u=>window.playerDiagnostics.getEngine().track(u,'door','play'),uid);await wait(400);
@@ -94,6 +101,15 @@ try{
  await ready();await page.evaluate(()=>window.playerDiagnostics.go());await ready();await wait(300);
  const gray=await center();assert.ok(Math.abs(gray[0]-gray[1])<8&&Math.abs(gray[1]-gray[2])<8&&gray[0]>85&&gray[0]<135,'colour adjust: '+gray);
  checks.push(`saturation 0 % + brightness 200 %: red became grey (${gray.slice(0,3).join(',')})`);
+ // Timeline jump and 2× speed on the on-air once cue (4 s clip).
+ const gUid=await page.evaluate(()=>window.playerDiagnostics.getEngine().active[0].uid);
+ await page.evaluate(u=>window.playerDiagnostics.getEngine().command('seek',{uid:u,time:.5}),gUid);await wait(200);
+ const afterSeek=await host.evaluate(()=>window.playbackEngine.active[0].time);assert.ok(afterSeek>=.45&&afterSeek<1,'seek '+afterSeek);
+ await page.evaluate(u=>window.playerDiagnostics.getEngine().command('rate',{uid:u,rate:2}),gUid);
+ const r0=await host.evaluate(()=>window.playbackEngine.active[0].time);await wait(1000);const r1=await host.evaluate(()=>window.playbackEngine.active[0].time);
+ assert.ok(r1-r0>1.6&&r1-r0<2.4,'2x speed advanced '+(r1-r0));
+ await page.evaluate(u=>window.playerDiagnostics.getEngine().command('rate',{uid:u,rate:1}),gUid);
+ checks.push(`timeline jump to 0.5 s (→ ${afterSeek.toFixed(2)} s) and 2× speed (${(r1-r0).toFixed(2)} s in 1 s)`);
  // Streaming full loop (4K, beyond the decoded-memory budget).
  const streamDeck=await host.evaluate(()=>({stream:!!window.playbackEngine.prepared?.stream,cache:!!window.playbackEngine.prepared?.cache}));
  assert.deepEqual(streamDeck,{stream:true,cache:false});
@@ -146,6 +162,18 @@ try{
  await page.locator('.media-item').filter({hasText:'blue-cut.mp4'}).getByRole('button',{name:'빼기'}).click();
  const cuesLeft=await page.evaluate(()=>window.playerDiagnostics.getState().cues.map(c=>c.id));assert.ok(!cuesLeft.includes('next'));
  checks.push('media removal: audio file dropped from tracks, video file removed with its cue');
+ // 호환 변환 일괄: H.265 + 5.1 → H.264 + AAC 5.1 640k, and its cue switches to the copy.
+ const [mHevc]=await page.evaluate(p=>window.native.importPaths(p),[hevc]);await page.evaluate(i=>window.playerDiagnostics.addMedia(i),[mHevc]);
+ await page.locator('.media-item').filter({hasText:'hevc-51.mp4'}).getByRole('button',{name:'＋ 큐 추가',exact:true}).click();
+ assert.equal(await page.locator('#transcodeAll').textContent(),'호환 변환 일괄 (1)');
+ await page.locator('#transcodeAll').click();
+ await page.waitForFunction(id=>{const s=window.playerDiagnostics.getState();return !document.getElementById('job').open&&s.cues.some(c=>c.mediaId!==id&&c.name==='hevc-51.mp4');},mHevc.id,{timeout:120000});
+ const conv=await page.evaluate(()=>{const s=window.playerDiagnostics.getState(),c=s.cues.find(c=>c.name==='hevc-51.mp4');return s.media.find(m=>m.id===c.mediaId);});
+ const probe=JSON.parse(execFileSync('ffprobe',['-v','error','-show_entries','stream=codec_type,codec_name,channels,bit_rate','-of','json',conv.path],{encoding:'utf8'})).streams;
+ const v=probe.find(s=>s.codec_type==='video'),a=probe.find(s=>s.codec_type==='audio');
+ assert.equal(v.codec_name,'h264');assert.equal(a.channels,6);assert.ok(Number(a.bit_rate)>450000,'audio bitrate '+a.bit_rate);
+ assert.ok(await page.locator('#transcodeAll').isDisabled());
+ checks.push(`호환 변환 일괄: H.265 5.1 → ${v.codec_name} + AAC ${a.channels}ch ${Math.round(a.bit_rate/1000)}kbps, cue switched to the compatible copy`);
  await page.screenshot({path:path.join(out,'player-v013.png')});
  const real=errors.filter(x=>!/Electron Security Warning|Autofill/.test(x));assert.equal(real.length,0,real.join('\n'));
  console.log(JSON.stringify({checks,out},null,2));

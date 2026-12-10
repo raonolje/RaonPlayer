@@ -1,13 +1,13 @@
 import {PlaybackEngine} from './engine.js';
 import {loopMemory} from './loop-cache.js';
-import {audioContext,audioInfo,audioDevices,setAudioSink,channelTest,CHANNEL_NAMES,onAudioChange} from './audio-out.js';
+import {audioContext,audioInfo,audioDevices,setAudioSink,channelTest,CHANNEL_NAMES,onAudioChange,audioBus,audioLevels} from './audio-out.js';
 const engine=new PlaybackEngine(document.getElementById('pgm'),document.getElementById('pvw'),[],{width:1920,height:1080,fps:60});
 window.playbackEngine=engine;
 let manifest={cues:[],media:[],views:[]},locked=false,sequence=0,preparing=null,autoSerial=0,prepareSerial=0;
 const outputPool=[];let poolReady;
 const failedOutputs=new Map(),outputs=new Map(),ids=new WeakMap();let nextId=0;
-function deck(d){if(!d)return null;if(!ids.has(d))ids.set(d,++nextId);return {uid:ids.get(d),cue:d.cue,media:d.media,ready:d.ready,playing:d.playing,ended:d.ended,time:d.time,frameIndex:d.frameIndex,absoluteFrame:d.absoluteFrame,behindFrames:d.behindFrames,fade:d.fade,stream:!!d.stream,tracks:d.tracksState(),audioChannels:d.cache?.audio?.numberOfChannels||d.media.audioChannels||0,cache:d.cache?{frames:d.cache.frames,fps:d.cache.fps,duration:d.cache.duration}:null};}
-function snapshot(){return {sequence:++sequence,active:engine.active.map(deck),prepared:deck(engine.prepared),fps:engine.fps,running:engine.running,generation:engine.generation||0,transition:engine.transition,audio:audioInfo(),maxTexture:engine.pgm.maxTexture,memory:{...loopMemory(),gpu:engine.pgm.gpuMemory()},output:engine.output,canvas:engine.canvas};}
+function deck(d){if(!d)return null;if(!ids.has(d))ids.set(d,++nextId);return {uid:ids.get(d),cue:d.cue,media:d.media,ready:d.ready,playing:d.playing,ended:d.ended,time:d.time,frameIndex:d.frameIndex,absoluteFrame:d.absoluteFrame,behindFrames:d.behindFrames,fade:d.fade,in:d.in,out:d.out,rate:d.rate,stream:!!d.stream,tracks:d.tracksState(),audioChannels:d.cache?.audio?.numberOfChannels||d.media.audioChannels||0,cache:d.cache?{frames:d.cache.frames,fps:d.cache.fps,duration:d.cache.duration}:null};}
+function snapshot(){return {sequence:++sequence,active:engine.active.map(deck),prepared:deck(engine.prepared),fps:engine.fps,running:engine.running,generation:engine.generation||0,transition:engine.transition,audio:audioInfo()&&{...audioInfo(),levels:audioLevels()},maxTexture:engine.pgm.maxTexture,memory:{...loopMemory(),gpu:engine.pgm.gpuMemory()},output:engine.output,canvas:engine.canvas};}
 // Audio track files are looked up in the synced project, so on-air edits can
 // load new tracks without re-preparing the picture.
 const mediaFor=id=>manifest.media.find(m=>m.id===id)||null;
@@ -15,7 +15,7 @@ const trackMedia=cue=>(cue?.tracks||[]).map(t=>{const m=mediaFor(t.mediaId);retu
 engine.onTrackError=e=>emit('error',e.message);
 // Open the shared audio graph at startup so the operator sees the channel
 // layout before the first GO, and restore this PC's chosen output device.
-audioContext();
+audioContext();audioBus();
 try{const sink=localStorage.getItem('raon.audioSink');if(sink)setAudioSink(sink).catch(e=>emit('error',e.message+' · 기본 장치로 출력합니다.'));}catch{}
 onAudioChange(()=>emit('snapshot',snapshot()));
 const emit=(event,data)=>window.native.engineEvent({event,data});
@@ -79,6 +79,9 @@ const methods={
  init:async({layers,output})=>{engine.layers=layers;engine.resize(output);await poolReady;},
  sync:({state,lock})=>{manifest=state;locked=lock;engine.layers=state.layers;const byId=new Map(state.cues.map(c=>[c.id,c]));engine.active.forEach((d,i)=>{d?.setMuted(state.layers[i].mute);d?.updateCue(byId.get(d.cue.id));});engine.prepared?.updateCue(byId.get(engine.prepared.cue.id));},
  prepare:({cue,media})=>prepare(cue,media),
+ // Timeline jump and playback speed of an on-air deck.
+ seek:({uid,time})=>{const d=engine.active.find(d=>d&&ids.get(d)===uid);if(!d)throw new Error('송출 중인 큐가 아닙니다.');d.seek(time);return d.time;},
+ rate:({uid,rate})=>{const d=engine.active.find(d=>d&&ids.get(d)===uid);if(!d)throw new Error('송출 중인 큐가 아닙니다.');return d.setRate(rate);},
  // Manual trigger of an on-air audio track (button or number key).
  track:({uid,trackId,action})=>{const d=engine.active.find(d=>d&&ids.get(d)===uid);if(!d)throw new Error('송출 중인 큐가 아닙니다.');d.trigger(trackId,action);return true;},
  audioInfo:()=>audioInfo(),

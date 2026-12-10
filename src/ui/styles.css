@@ -40,3 +40,19 @@
 .track-chip strong{max-width:150px}
 .track-chip .track-state{min-width:0;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .track-chip button{padding:1px 6px}
+.transcode-all{width:100%;margin:0 0 10px}
+
+/* v0.13.3 오디오 미터 · 타임라인/속도 */
+.audio-meter{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:12px;background:#08141f}
+.meter-head{display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-bottom:6px}
+.meter-head span{color:var(--muted);font-size:10px}
+.meter-head span.ok{color:var(--green)}.meter-head span.warn{color:#f5c542}
+.meter-bars{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.meter-ch{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px}
+.meter-track{position:relative;width:14px;height:70px;background:#02070d;border:1px solid #1d3346;border-radius:2px;overflow:hidden}
+.meter-fill{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(to top,#2fd17a 0%,#2fd17a 75%,#f5c542 75%,#f5c542 92%,#ff5a5a 92%)}
+.meter-peak{position:absolute;left:0;right:0;height:2px;background:#fff;bottom:0;opacity:.85}
+.meter-ch small{color:var(--muted);font-size:9px;min-height:11px}
+.pgm-scrub{display:flex;gap:8px;align-items:center;padding:6px 10px 8px}
+.pgm-scrub input{flex:1}
+.pgm-scrub select{width:72px}
