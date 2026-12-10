@@ -69,7 +69,56 @@ function bind(name,handler){ipcMain.handle(name,async(event,...args)=>{
  if(!isMain(event.sender)&&!isEngine(event.sender))throw new Error('허용되지 않은 창입니다.');
  return handler(...args);
 });}
+// ---- RAM cache (v0.13.4) ------------------------------------------------
+// Every file a cue plays (video, ping-pong file, audio tracks) is read fully
+// into memory before the cue becomes READY, and is then served from memory:
+// playback never waits on a disk or network drive (no buffering on show day).
+// Entries in use are pinned; unused ones stay cached (LRU) until room is needed.
+const RAM_CHUNK=64*1024*1024;
+const ram=new Map();let ramBytes=0;
+const ramBudget=()=>Math.max(2*1024**3,Math.floor(os.totalmem()*0.7));
+function ramStatus(){let pinned=0,inUse=0,loading=0,loadingBytes=0,loadedBytes=0;for(const e of ram.values()){if(e.pins>0)pinned++;if(e.refs>0)inUse++;if(!e.done){loading++;loadingBytes+=e.size;loadedBytes+=e.loaded;}}return {files:ram.size,bytes:ramBytes,budget:ramBudget(),pinned,inUse,loading,loadingBytes,loadedBytes,total:os.totalmem()};}
+function ramEvict(need){
+ if(ramBytes+need<=ramBudget())return true;
+ const idle=[...ram.entries()].filter(([,e])=>e.done&&e.refs<=0&&e.pins<=0).sort((a,b)=>a[1].last-b[1].last);
+ for(const [file,e] of idle){if(ramBytes+need<=ramBudget())break;ram.delete(file);ramBytes-=e.size;}
+ return ramBytes+need<=ramBudget();
+}
+async function ramLoad(file){
+ const st=await fsp.stat(file);let e=ram.get(file);
+ if(e&&(e.size!==st.size||e.mtime!==st.mtimeMs)){if(e.refs>0||e.pins>0||!e.done)return e;ram.delete(file);ramBytes-=e.size;e=null;}
+ if(e)return e;
+ if(!ramEvict(st.size))throw new Error(`메모리가 부족해 미리 올릴 수 없습니다: ${path.basename(file)} (${(st.size/1024**3).toFixed(2)} GB, 캐시 ${(ramBytes/1024**3).toFixed(1)} / ${(ramBudget()/1024**3).toFixed(1)} GB)`);
+ e={size:st.size,mtime:st.mtimeMs,chunks:[],loaded:0,done:false,refs:0,pins:0,last:Date.now()};ram.set(file,e);ramBytes+=st.size;
+ e.promise=(async()=>{
+  const fh=await fsp.open(file,'r');
+  try{for(let pos=0;pos<st.size;){const n=Math.min(RAM_CHUNK,st.size-pos),buf=Buffer.allocUnsafeSlow(n);let got=0;while(got<n){const {bytesRead}=await fh.read(buf,got,n-got,pos+got);if(!bytesRead)throw new Error('파일을 끝까지 읽지 못했습니다.');got+=bytesRead;}e.chunks.push(buf);pos+=n;e.loaded=pos;}}
+  finally{await fh.close();}
+  e.done=true;return e;
+ })();
+ e.promise.catch(()=>{if(ram.get(file)===e){ram.delete(file);ramBytes-=e.size;}});
+ return e;
+}
+async function ramAcquire(file,kind='refs'){const e=await ramLoad(file);e[kind]++;e.last=Date.now();try{await e.promise;}catch(err){e[kind]--;throw err;}return e;}
+function ramRelease(file,kind='refs'){const e=ram.get(file);if(e){e[kind]=Math.max(0,e[kind]-1);e.last=Date.now();}}
+function ramStream(e,start,end){
+ let pos=start;
+ return new ReadableStream({pull(controller){
+  if(pos>end){controller.close();return;}
+  const i=Math.floor(pos/RAM_CHUNK),off=pos-i*RAM_CHUNK,chunk=e.chunks[i],stop=Math.min(chunk.length,off+(end-pos)+1);
+  controller.enqueue(new Uint8Array(chunk.buffer,chunk.byteOffset+off,stop-off));pos+=stop-off;
+ }});
+}
 async function serve(request,file,extra={}){
+ const cached=ram.get(file);
+ if(cached?.done){
+  cached.last=Date.now();const range=parseRange(request.headers.get('range'),cached.size);
+  if(!range)return new Response(null,{status:416,headers:{'Content-Range':`bytes */${cached.size}`}});
+  const headers={'Content-Type':mime[path.extname(file).toLowerCase()]||'application/octet-stream','Accept-Ranges':'bytes','Content-Length':String(range.end-range.start+1),...extra};
+  if(range.partial)headers['Content-Range']=`bytes ${range.start}-${range.end}/${cached.size}`;
+  if(request.method==='HEAD')return new Response(null,{status:range.partial?206:200,headers});
+  return new Response(ramStream(cached,range.start,range.end),{status:range.partial?206:200,headers});
+ }
  const st=await fsp.stat(file);const range=parseRange(request.headers.get('range'),st.size);
  if(!range)return new Response(null,{status:416,headers:{'Content-Range':`bytes */${st.size}`}});
  const headers={'Content-Type':mime[path.extname(file).toLowerCase()]||'application/octet-stream','Accept-Ranges':'bytes','Content-Length':String(range.end-range.start+1),...extra};
@@ -252,7 +301,20 @@ if(singleInstance)app.whenReady().then(async()=>{
   return {...await register(file),name:m.name+' · 호환본',sourceId:id};
  });
  bind('cancel-job',()=>{for(const child of jobs.values())child.kill();return true;});
- bind('autosave',async project=>{const normalized=normalizeProject(project,app.getPath('userData'));const text=JSON.stringify(normalized,null,2);autosaveQueue=autosaveQueue.catch(()=>{}).then(()=>atomicWrite(path.join(app.getPath('userData'),'recovery.lmp'),text));await autosaveQueue;return true;});
+ bind('ram-acquire',async ids=>{const done=[];try{for(const id of ids||[]){const item=media.get(String(id));if(!item?.path)continue;await ramAcquire(item.path);done.push(item.path);}}catch(err){done.forEach(f=>ramRelease(f));throw err;}return {files:done,status:ramStatus()};});
+bind('ram-release',async files=>{for(const f of files||[])ramRelease(f);return ramStatus();});
+let ramPinned=[],ramPinQueue=Promise.resolve();
+// Replaces the pinned set. Ids come in cue order, so earlier cues win when RAM
+// runs out. Files kept in both sets stay loaded; calls are serialized.
+bind('ram-pin',ids=>ramPinQueue=ramPinQueue.catch(()=>{}).then(async()=>{
+ const files=[...new Set((ids||[]).map(id=>media.get(String(id))?.path).filter(Boolean))];
+ const keep=new Set(files.filter(f=>ramPinned.includes(f)));
+ ramPinned.filter(f=>!keep.has(f)).forEach(f=>ramRelease(f,'pins'));ramPinned=[...keep];const failed=[];
+ for(const f of files){if(keep.has(f))continue;try{await ramAcquire(f,'pins');ramPinned.push(f);}catch(err){failed.push(`${path.basename(f)}: ${err.message}`);}}
+ return {pinned:ramPinned.length,failed,status:ramStatus()};
+}));
+bind('ram-status',async()=>ramStatus());
+bind('autosave',async project=>{const normalized=normalizeProject(project,app.getPath('userData'));const text=JSON.stringify(normalized,null,2);autosaveQueue=autosaveQueue.catch(()=>{}).then(()=>atomicWrite(path.join(app.getPath('userData'),'recovery.lmp'),text));await autosaveQueue;return true;});
  bind('recovery',async()=>{try{await autosaveQueue;const data=JSON.parse(await fsp.readFile(path.join(app.getPath('userData'),'recovery.lmp'),'utf8'));const project=normalizeProject(data,app.getPath('userData'));const loaded=[];for(const m of project.media){try{loaded.push({...await register(m.path,m.id),name:m.name,cache:project.cues.some(c=>c.playbackMediaId===m.id)});}catch{media.delete(m.id);loaded.push({...m,missing:true,kind:'video'});}}project.media=settlePingpong(project,loaded).media;projectPath=null;return project;}catch{return null;}});
  const operatorLoad=main.loadURL('player://app/index.html');
  await engineHost.loadURL('player://engine/render-host.html');

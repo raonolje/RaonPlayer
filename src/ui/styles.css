@@ -56,3 +56,7 @@
 .pgm-scrub{display:flex;gap:8px;align-items:center;padding:6px 10px 8px}
 .pgm-scrub input{flex:1}
 .pgm-scrub select{width:72px}
+.ram-cache{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:12px;background:#08141f}
+.ram-bar{height:6px;border-radius:3px;background:#132a3c;overflow:hidden;margin-bottom:8px}
+#ramFill{height:100%;width:0;background:var(--cyan);transition:width .3s}
+#ramPinAll{width:100%}

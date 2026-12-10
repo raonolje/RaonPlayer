@@ -16,6 +16,7 @@ init().catch(e=>{console.error(e);$('statusMessage').textContent=e.message;$('st
 
 async function init(){
  let state=initial(),selectedId=null,dirty=false,locked=false,busy=false,transitioning=false,prepareSerial=0,autoPending=false,pendingAuto=null,projectSerial=0,followingAuto=false;
+ const ramHeld=new Map();let ramPinnedSig='';
  let environment=await window.native.environment();
  const outputWindows=new Map();
  const engine=new PlaybackEngine($('pgm'),$('pvw'),state.layers,state.output);
@@ -46,7 +47,7 @@ async function init(){
   try{if(selectedId!==next.id||!engine.prepared?.ready)await selectCue(next.id);if(serial===projectSerial&&generation===(engine.generation||0)&&!locked&&engine.active.includes(deck))await go();}
   catch(e){error(e);}finally{autoPending=false;if(pendingAuto)queueMicrotask(pumpAuto);}
  };
- engine.onState=()=>{renderQueue();renderLayers();if(followingAuto&&engine.prepared){selectedId=engine.prepared.cue.id;inspector();$('previewTitle').textContent=engine.prepared.cue.name;$('readyState').textContent='READY';$('readyState').className='status ready';$('go').disabled=locked;}};
+ engine.onState=()=>{renderQueue();renderLayers();{const p=engine.prepared?.cue;if(p&&!ramHeld.has(p.id))ramHold(state.cues.find(c=>c.id===p.id)||p);ramSweep();}if(followingAuto&&engine.prepared){selectedId=engine.prepared.cue.id;inspector();$('previewTitle').textContent=engine.prepared.cue.name;$('readyState').textContent='READY';$('readyState').className='status ready';$('go').disabled=locked;}};
  engine.onAuto=cue=>{followingAuto=true;const index=state.cues.findIndex(c=>c.id===cue.id);selectedId=state.cues[index+1]?.id||cue.id;renderQueue();renderLayers();inspector();$('programTitle').textContent=cue.name;$('programState').textContent='ON AIR';$('readyState').textContent=state.cues[index+1]?'PREPARING':'END OF CUES';};
  engine.onEnd=deck=>{if(!deck.cue.auto||locked)return;pendingAuto=deck;void pumpAuto();};
  function renderLibrary(){
@@ -146,6 +147,23 @@ async function init(){
   if(wasSelected)await selectCue(state.cues[0]?.id||null);
   status(`"${m.name}"을(를) 미디어에서 뺐습니다.${cues.length?` 큐 ${cues.length}개 삭제.`:''}`);
  }
+ // ---- RAM cache (v0.13.4) ----
+ // A cue's files (video or ping-pong file + audio tracks) are read fully into
+ // memory before it becomes READY and stay there while it is READY or ON AIR.
+ // If RAM is short the cue still plays, from disk, with a warning.
+ const cueMediaIds=c=>[c.mode==='pingpong'&&!c.playbackMediaId?null:c.playbackMediaId||c.mediaId,...(c.tracks||[]).map(t=>t.mediaId)].filter(id=>id&&mediaById(id)&&!mediaById(id).missing);
+ async function ramHold(c){
+  const ids=cueMediaIds(c),sig=ids.join('|'),held=ramHeld.get(c.id);
+  if(held?.sig===sig)return held.promise;
+  const entry={sig,files:[]};ramHeld.set(c.id,entry);if(held)held.promise.then(()=>{if(held.files.length)window.native.ramRelease(held.files).catch(()=>{});});
+  entry.promise=window.native.ramAcquire(ids).then(r=>{if(ramHeld.get(c.id)===entry)entry.files=r.files;else window.native.ramRelease(r.files).catch(()=>{});return '';},
+   e=>String(e.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,''));
+  return entry.promise;
+ }
+ function ramSweep(){
+  const keep=new Set([...activeIds(),engine.prepared?.cue.id,selectedId].filter(Boolean));
+  for(const [id,entry] of ramHeld)if(!keep.has(id)){ramHeld.delete(id);entry.promise.then(()=>{if(entry.files.length)window.native.ramRelease(entry.files).catch(()=>{});});}
+ }
  async function selectCue(id){
   if(transitioning||engine.transition){status('블랙 디졸브 중입니다. 전환이 끝난 뒤 큐를 선택하세요.',true);return false;}
   followingAuto=false;
@@ -155,8 +173,9 @@ async function init(){
   if(c.mode==='pingpong'&&!c.playbackMediaId){engine.clearPreview();$('readyState').textContent='NEEDS FILE';$('readyState').className='status error';return false;}
   const m=mediaById(c.playbackMediaId||c.mediaId);if(!m){engine.clearPreview();throw new Error('미디어가 없습니다.');}
   try{
+   $('readyState').textContent='LOADING RAM';const ramWarning=await ramHold(c);if(serial!==prepareSerial)return false;$('readyState').textContent='LOADING';
    const ready=await engine.prepare(c,m);if(!ready||serial!==prepareSerial)return false;
-   $('readyState').textContent='READY';$('readyState').className='status ready';$('go').disabled=locked;renderQueue();status('다음 큐 준비 완료 · GO로 공연 출력에 반영');return true;
+   $('readyState').textContent='READY';$('readyState').className='status ready';$('go').disabled=locked;renderQueue();ramSweep();status(ramWarning?`다음 큐 준비 완료 · ⚠ 메모리에 올리지 못해 디스크에서 재생: ${ramWarning}`:'다음 큐 준비 완료 · GO로 공연 출력에 반영',!!ramWarning);return true;
   }catch(e){if(serial!==prepareSerial)return false;$('readyState').textContent='ERROR';$('readyState').className='status error';renderQueue();throw e;}
  }
  async function go(){
@@ -167,11 +186,11 @@ async function init(){
    if(dissolve>0&&outgoing){transitioning=true;$('programState').textContent=`■ BLACK ${dissolve}s`;status(`블랙 디졸브 ${dissolve}초 · ${outgoing.cue.name} → ${nextCue.name}`);}
    let deck;try{deck=await engine.go();}finally{transitioning=false;}
    $('pgmEmpty').hidden=true;$('programTitle').textContent=deck.cue.name;$('programState').textContent='ON AIR';$('programState').className='status ready';
-   renderLayers();renderQueue();status(`ON AIR · ${deck.cue.name}`);const index=state.cues.findIndex(c=>c.id===deck.cue.id);const next=state.cues[index+1];if(next)await selectCue(next.id);else{$('readyState').textContent='END OF CUES';$('readyState').className='status';$('previewTitle').textContent='마지막 큐';renderQueue();}return true;
+   renderLayers();renderQueue();ramSweep();status(`ON AIR · ${deck.cue.name}`);const index=state.cues.findIndex(c=>c.id===deck.cue.id);const next=state.cues[index+1];if(next)await selectCue(next.id);else{$('readyState').textContent='END OF CUES';$('readyState').className='status';$('previewTitle').textContent='마지막 큐';renderQueue();}return true;
   }finally{busy=false;$('go').disabled=locked||!engine.prepared?.ready;if(pendingAuto)queueMicrotask(pumpAuto);}
  }
  async function loadProject(project){
-  if(locked)throw new Error('프로젝트를 바꾸기 전에 출력 잠금을 해제하세요.');++projectSerial;pendingAuto=null;clearTimeout(autosaveTimer);engine.hold();engine.black();engine.clearPreview();state=project;selectedId=null;engine.layers=state.layers;await engine.resize(state.output);await engine.sync(state,locked);$('projectName').textContent=state.name;$('pgmEmpty').hidden=false;$('pvwEmpty').hidden=false;$('programTitle').textContent='출력 대기';$('programState').textContent='STANDBY';renderLibrary();document.querySelector('.library').scrollTop=0;renderQueue();renderLayers();inspector();renderSettings();dirty=false;$('dirtyStatus').textContent='프로젝트 불러옴';if(state.cues.length)await selectCue(state.cues[0].id);status('프로젝트를 불러왔습니다. 누락 미디어와 출력 설정을 확인하세요.');
+  if(locked)throw new Error('프로젝트를 바꾸기 전에 출력 잠금을 해제하세요.');++projectSerial;pendingAuto=null;clearTimeout(autosaveTimer);engine.hold();engine.black();engine.clearPreview();state=project;selectedId=null;ramSweep();if(ramPinnedSig){ramPinnedSig='';window.native.ramPin([]).catch(error);}engine.layers=state.layers;await engine.resize(state.output);await engine.sync(state,locked);$('projectName').textContent=state.name;$('pgmEmpty').hidden=false;$('pvwEmpty').hidden=false;$('programTitle').textContent='출력 대기';$('programState').textContent='STANDBY';renderLibrary();document.querySelector('.library').scrollTop=0;renderQueue();renderLayers();inspector();renderSettings();dirty=false;$('dirtyStatus').textContent='프로젝트 불러옴';if(state.cues.length)await selectCue(state.cues[0].id);status('프로젝트를 불러왔습니다. 누락 미디어와 출력 설정을 확인하세요.');
  }
  function renderSettings(){
   $('outWidth').value=state.output.width;$('outHeight').value=state.output.height;$('outFps').value=state.output.fps;$('outAuto').checked=state.output.auto!==false;for(const id of ['outWidth','outHeight'])$(id).disabled=$('outAuto').checked;renderCanvasStatus();
@@ -193,7 +212,7 @@ async function init(){
  $('go').onclick=action(go);
  $('hold').onclick=()=>{pendingAuto=null;++projectSerial;engine.hold();$('programState').textContent='HOLD';status('현재 프레임에서 일시정지했습니다.');};
  $('resume').onclick=()=>{engine.resume();$('programState').textContent='ON AIR';status('재생을 재개했습니다.');};
- $('black').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');pendingAuto=null;++projectSerial;engine.black();$('pgmEmpty').hidden=true;$('programTitle').textContent='BLACK';$('programState').textContent='BLACK';renderLayers();renderQueue();status('출력을 BLACK으로 전환했습니다.');});
+ $('black').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');pendingAuto=null;++projectSerial;engine.black();$('pgmEmpty').hidden=true;$('programTitle').textContent='BLACK';$('programState').textContent='BLACK';renderLayers();renderQueue();ramSweep();status('출력을 BLACK으로 전환했습니다.');});
  $('lock').onclick=()=>{locked=!locked;engine.sync(state,locked);$('lock').textContent='출력 잠금 '+(locked?'켜짐':'꺼짐');$('lock').classList.toggle('locked',locked);$('go').disabled=locked||!engine.prepared?.ready;renderLayers();status(locked?'GO·BLACK·레이어 조작을 잠갔습니다.':'출력 잠금을 해제했습니다.');};
  $('openProject').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');const result=await window.native.open();if(result){await loadProject(result.project);if(result.rebuild)status(`핑퐁 파일 ${result.rebuild}개가 이 PC에 없습니다 · "핑퐁 일괄 생성"으로 다시 만드세요.`,true);}});
  $('saveProject').onclick=action(async()=>{const result=await window.native.save(state);if(result){dirty=false;clearTimeout(autosaveTimer);$('projectName').textContent=result.split(/[\\/]/).at(-1);$('dirtyStatus').textContent='저장 완료';status('프로젝트 저장: '+result);}});
@@ -352,6 +371,23 @@ async function init(){
    m.fill.style.height=meterPct(l.rms)+'%';m.peak.style.bottom=`calc(${meterPct(m.hold)}% - 2px)`;
    const text=m.hold>-60?String(Math.round(m.hold)):'';if(m.db.textContent!==text)m.db.textContent=text;});
  }
+ // ---- RAM cache panel (1 Hz) ----
+ const gb=b=>(b/1024**3).toFixed(1);
+ async function renderRam(){
+  let r;try{r=await window.native.ramStatus();}catch{return;}
+  const text=r.loading?`올리는 중 ${gb(r.loadedBytes)} / ${gb(r.loadingBytes)} GB`:`${gb(r.bytes)} / ${gb(r.budget)} GB · ${r.files}개`;
+  if($('ramText').textContent!==text)$('ramText').textContent=text;$('ramText').className=r.loading?'warn':r.files?'ok':'';
+  $('ramFill').style.width=Math.min(100,r.bytes/r.budget*100).toFixed(1)+'%';
+  const label=ramPinnedSig?`미리 올리기 해제 (${r.pinned}개 고정)`:'전체 미리 올리기';if($('ramPinAll').textContent!==label)$('ramPinAll').textContent=label;
+ }
+ setInterval(renderRam,1000);renderRam();
+ $('ramPinAll').onclick=action(async()=>{
+  if(ramPinnedSig){ramPinnedSig='';await window.native.ramPin([]);renderRam();status('전체 미리 올리기를 해제했습니다. READY·ON AIR 큐의 파일은 계속 메모리에 있습니다.');return;}
+  const ids=[...new Set(state.cues.flatMap(cueMediaIds))];if(!ids.length)throw new Error('미리 올릴 큐가 없습니다.');
+  ramPinnedSig=ids.join('|');$('ramPinAll').disabled=true;status(`큐 파일 ${ids.length}개를 메모리에 올리는 중…`);
+  try{const r=await window.native.ramPin(ids);renderRam();status(r.failed.length?`${r.pinned}개 올림 · ${r.failed.length}개는 메모리 부족으로 디스크에서 재생: ${r.failed[0]}`:`큐 파일 ${r.pinned}개를 모두 메모리에 올렸습니다 (${gb(r.status.bytes)} GB).`,r.failed.length>0);}
+  finally{$('ramPinAll').disabled=false;}
+ });
  // ---- PGM timeline + speed (top-most on-air video) ----
  let scrubbing=false;
  const mainDeck=()=>engine.active.filter(Boolean).at(-1);

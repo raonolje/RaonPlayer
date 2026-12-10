@@ -30,5 +30,9 @@ contextBridge.exposeInMainWorld('native',{
  cancelJob:()=>ipcRenderer.invoke('cancel-job'),
  autosave:p=>ipcRenderer.invoke('autosave',p),
  recovery:()=>ipcRenderer.invoke('recovery'),
+ ramAcquire:ids=>ipcRenderer.invoke('ram-acquire',ids),
+ ramRelease:files=>ipcRenderer.invoke('ram-release',files),
+ ramPin:ids=>ipcRenderer.invoke('ram-pin',ids),
+ ramStatus:()=>ipcRenderer.invoke('ram-status'),
  onJob:callback=>{ipcRenderer.on('job-progress',(_,data)=>callback(data));}
 });
