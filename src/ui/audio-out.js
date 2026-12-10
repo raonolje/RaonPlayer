@@ -24,16 +24,38 @@ export const onAudioChange=f=>{listeners.add(f);return ()=>listeners.delete(f);}
 // Master 5.1 bus: every source ends here. It is always 6 channels (stereo is
 // up-mixed to L/R only), feeds the device, and is metered per channel — so
 // the meter shows the 5.1 signal even when the device downmixes to stereo.
-let bus=null,meter=null;
+// Live per-channel faders (v0.14): bus → split → gain per speaker → merge →
+// device. The meter reads after the faders, so it shows what is sent out.
+let bus=null,meter=null,faders=null,master=null;
+const levels={gains:[0,0,0,0,0,0],mutes:[false,false,false,false,false,false],master:0,masterMute:false};
+const FADER_MIN=-40,dbToGain=db=>db<=FADER_MIN?0:Math.pow(10,db/20);
 export function audioBus(){
  const c=audioContext();
  if(!bus){
-  bus=c.createGain();bus.channelCount=6;bus.channelCountMode='explicit';bus.channelInterpretation='speakers';bus.connect(c.destination);
-  const split=c.createChannelSplitter(6);bus.connect(split);
-  meter=Array.from({length:6},(_,i)=>{const a=c.createAnalyser();a.fftSize=2048;split.connect(a,i);return {a,buf:new Float32Array(a.fftSize)};});
+  bus=c.createGain();bus.channelCount=6;bus.channelCountMode='explicit';bus.channelInterpretation='speakers';
+  const split=c.createChannelSplitter(6),merge=c.createChannelMerger(6);bus.connect(split);
+  faders=Array.from({length:6},(_,i)=>{const g=c.createGain();split.connect(g,i);g.connect(merge,0,i);return g;});
+  master=c.createGain();master.channelCount=6;master.channelCountMode='explicit';master.channelInterpretation='speakers';merge.connect(master);master.connect(c.destination);
+  const meterSplit=c.createChannelSplitter(6);master.connect(meterSplit);
+  meter=Array.from({length:6},(_,i)=>{const a=c.createAnalyser();a.fftSize=2048;meterSplit.connect(a,i);return {a,buf:new Float32Array(a.fftSize)};});
+  applyLevels(true);
  }
  return bus;
 }
+function applyLevels(now=false){
+ if(!faders)return;const t=context.currentTime;
+ faders.forEach((g,i)=>{const v=levels.mutes[i]?0:dbToGain(levels.gains[i]);if(now)g.gain.value=v;else g.gain.setTargetAtTime(v,t,.02);});
+ const m=levels.masterMute?0:dbToGain(levels.master);if(now)master.gain.value=m;else master.gain.setTargetAtTime(m,t,.02);
+}
+// gains / master in dB (≤ -40 = off, max +6), mutes as booleans. Missing fields keep their value.
+export function setChannelLevels(next={}){
+ const db=v=>Math.max(FADER_MIN,Math.min(6,Number(v)||0));
+ if(Array.isArray(next.gains))next.gains.slice(0,6).forEach((v,i)=>{levels.gains[i]=db(v);});
+ if(Array.isArray(next.mutes))next.mutes.slice(0,6).forEach((v,i)=>{levels.mutes[i]=!!v;});
+ if(next.master!==undefined)levels.master=db(next.master);if(next.masterMute!==undefined)levels.masterMute=!!next.masterMute;
+ audioBus();applyLevels();return channelLevels();
+}
+export const channelLevels=()=>({gains:[...levels.gains],mutes:[...levels.mutes],master:levels.master,masterMute:levels.masterMute});
 const toDb=x=>x>1e-5?Math.round(200*Math.log10(x))/10:-100;
 // Per-channel RMS and peak in dBFS (L R C LFE SL SR).
 export function audioLevels(){

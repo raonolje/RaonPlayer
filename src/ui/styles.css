@@ -60,3 +60,126 @@
 .ram-bar{height:6px;border-radius:3px;background:#132a3c;overflow:hidden;margin-bottom:8px}
 #ramFill{height:100%;width:0;background:var(--cyan);transition:width .3s}
 #ramPinAll{width:100%}
+/* v0.14 사용성: 공연 모드 · 남은 시간 · 경고 배너 · 큐 메모 · 레이어 접기 · 설정 탭 */
+nav{align-items:center}
+.nav-edit{display:flex;gap:8px}
+.mode-toggle{border-color:#25858e;color:var(--cyan)}
+.show-mode .mode-toggle{background:#5a1420;border-color:var(--red);color:#fff;font-weight:700}
+.alert-banner{display:flex;align-items:center;gap:10px;padding:10px 14px;margin:0 0 12px;border:1px solid #c9505f;border-radius:6px;background:#3a0f19;color:#ffd7dc;font-size:13px}
+.alert-banner strong{color:var(--red);font-size:16px}
+.alert-banner span{flex:1;line-height:1.5}
+.alert-banner[hidden]{display:none}
+/* transport: ON AIR clock · NEXT · GO */
+.transport{gap:10px}
+.clock{min-width:150px;padding-right:12px;border-right:1px solid var(--line)}
+.clock small,.now small{color:var(--cyan);letter-spacing:.06em;font-size:9px;display:block}
+.clock strong{display:block;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15;color:var(--text)}
+.clock strong.warn{color:#f5c542}.clock strong.alert{color:var(--red)}.clock strong.loop{color:var(--green);font-size:18px;padding:4px 0}
+.clock span{display:block;font-size:11px;color:var(--red);max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.now strong{max-width:none;font-size:15px}
+.now .cue-note{display:block;color:#f5c542;font-size:12px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.now .cue-note:empty,.now .auto-info:empty{display:none}
+.now .auto-info{display:block;color:var(--green);font-size:10px;margin-top:2px}
+.transport-gap{width:14px;flex:none}
+#black.armed{background:var(--red);color:#fff;border-color:var(--red);animation:arm .5s steps(2) infinite}
+@keyframes arm{50%{opacity:.55}}
+#hold.paused{color:#f5c542;border-color:#f5c542}
+/* cue table: memo column, ON AIR / NEXT bands */
+.cue-table th:nth-child(1){width:40px}.cue-table th:nth-child(2){width:26%}.cue-table th:nth-child(3){width:auto}.cue-table th:nth-child(4){width:56px}.cue-table th:nth-child(5){width:150px}.cue-table th:nth-child(6){width:96px}.cue-table th:nth-child(7){width:84px}
+.cue-table td:nth-child(3){color:#f5c542;font-size:11px}
+.cue-table tr.onair{background:#3a1220}
+.cue-table tr.onair td:first-child{border-left:3px solid var(--red)}
+.cue-table tr.onair td{color:#ffd7dc}
+.cue-table tr.selected{background:#0f3a33}
+.cue-table tr.selected td:first-child{border-left:3px solid var(--green)}
+.cue-table tr.selected.onair{background:#3a1220}
+.cue-table td.onair-label{color:var(--red);font-weight:700}
+.cue-table tr.drop-before td{box-shadow:inset 0 2px 0 var(--cyan)}
+.cue-table tr.drop-after td{box-shadow:inset 0 -2px 0 var(--cyan)}
+.cue-table tr.dragging{opacity:.45}
+.queue-scroll.drop-target{outline:2px dashed var(--cyan);outline-offset:-3px}
+/* inspector extras */
+.cue-fields .note-field{grid-column:1 / 3}
+.mark-buttons{grid-column:3 / 6;display:flex;gap:6px;align-items:center;padding-bottom:2px}
+.mark-buttons .hint{font-size:10px;margin-left:4px}
+/* media list: compact rows, search, drag */
+#mediaSearch{margin:10px 0 6px;padding:6px 8px;font-size:12px}
+.media-list{margin-top:8px;gap:5px}
+.media-item{padding:7px 9px;cursor:grab}
+.media-item:active{cursor:grabbing}
+.media-item p{margin:3px 0 5px;font-size:10px;line-height:1.4;white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis}
+.media-item .actions button{padding:3px 7px;font-size:11px}
+.media-item .compat{color:#f5c542;border-color:#7a6420}
+/* layers: compact head, details folded */
+.layer-item{padding:8px 0}
+.layer-head{gap:6px;margin-bottom:4px}
+.layer-head label.check{font-size:10px;gap:3px;color:var(--muted)}
+.layer-head button{padding:2px 7px;font-size:10px}
+.layer-item details{margin-top:4px}
+.layer-item summary{font-size:10px;color:var(--muted);cursor:pointer;padding:3px 0}
+.layer-item details[open] summary{color:var(--cyan)}
+/* settings tabs */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:14px 0 18px}
+.tab{background:none;border:none;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);padding:9px 14px}
+.tab.active{color:var(--cyan);border-bottom-color:var(--cyan)}
+.tab-panel[hidden]{display:none}
+.settings-cols{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+.settings-cols h3{margin-top:0}
+.alias-row{display:flex;gap:8px;align-items:end}
+.alias-row label{flex:1}
+#diagnostics{max-height:60vh}
+.shortcuts-dialog{width:min(560px,94vw)}
+.shortcut-table{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px}
+.shortcut-table td{padding:8px 6px;border-bottom:1px solid var(--line)}
+.shortcut-table td:first-child{white-space:nowrap;width:120px}
+kbd{display:inline-block;border:1px solid #3b5c71;border-bottom-width:2px;border-radius:4px;padding:1px 6px;font-family:inherit;font-size:11px;background:#0b1b29;color:var(--text)}
+.go kbd{border:none;background:none;color:inherit;padding:0}
+/* ---- 공연 모드 ---- */
+.show-mode .workspace{grid-template-columns:minmax(0,1fr) 242px}
+.show-mode .library{display:none}
+.show-mode .inspector,.show-mode .edit-only,.show-mode .nav-edit,.show-mode .layer-item details,.show-mode .pgm-scrub{display:none}
+.show-mode .screen{max-height:26vh}
+.show-mode .cue-table{font-size:15px}
+.show-mode .cue-table td{padding:13px 10px}
+.show-mode .cue-table td:nth-child(3){font-size:13px}
+.show-mode .clock strong{font-size:34px}
+.show-mode .now strong{font-size:18px}
+.show-mode .now .cue-note{font-size:15px;white-space:normal}
+.show-mode .go{min-width:170px;font-size:22px;padding:16px 20px}
+.show-mode .queue-scroll{margin-bottom:12px}
+@media(max-width:1350px){.clock{min-width:120px}.clock strong{font-size:20px}.show-mode .clock strong{font-size:26px}.transport-gap{width:6px}}
+/* v0.14 채널별 볼륨 (공연 중 실시간) */
+.meter-head span#meterFaderState{color:#f5c542;font-size:10px}
+.meter-head span#meterFaderState:empty{display:none}
+.fader{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:4px}
+.fader input[type=range]{writing-mode:vertical-lr;direction:rtl;width:18px;height:74px;padding:0;margin:0}
+.fader input[type=range].changed{accent-color:#f5c542}
+.fader output,.master-fader output{font-size:9px;color:var(--muted);font-variant-numeric:tabular-nums;min-height:11px}
+.fader-mute{padding:1px 0!important;width:24px;font-size:10px!important;line-height:1.3}
+.fader-mute.on{background:var(--red);border-color:var(--red);color:#fff}
+.master-fader{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:10px;color:var(--muted)}
+.master-fader input[type=range]{flex:1;min-width:0}
+.master-fader input[type=range].changed{accent-color:#f5c542}
+.master-fader output{width:30px;text-align:right}
+.master-fader button{padding:2px 6px;font-size:10px}
+.layer-head strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.meter-head strong{white-space:nowrap}
+.meter-head{gap:6px}
+.show-mode .screen{max-height:21vh}
+.show-mode .transport{padding:10px 0}
+.show-mode .queue-title{padding:10px 0 6px}
+.show-mode .cue-table th:nth-child(5){width:200px}
+@media(max-height:850px){.show-mode .screen{max-height:17vh}.show-mode .monitor-head{height:28px}.show-mode .cue-table td{padding:9px 10px}.show-mode .clock strong{font-size:28px}.show-mode .go{padding:12px 18px}}
+/* 선택 큐 칸 촘촘하게: 메모 · IN/OUT 찍기 · 끝나면 다음 큐를 한 줄에 */
+.cue-fields .note-field{grid-column:1 / 2}
+.mark-buttons{grid-column:2 / 5}
+.cue-fields>.check{grid-column:5 / 6;padding-bottom:8px}
+.cue-fields>#prepareLoop{grid-column:1 / 3}
+.cue-fields>#prepareLoop[hidden]{display:none}
+.queue-scroll{min-height:170px}
+.inspector{padding:10px 0 12px}
+.inspector-title{margin-bottom:8px}
+.cue-fields{gap:8px 10px}
+.center{overflow:auto}
+.output-line span{flex:1;font-size:11px;line-height:1.4}
+.output-line select{width:auto;max-width:150px;margin:0 6px;padding:5px}

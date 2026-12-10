@@ -49,7 +49,9 @@ function normalizeProject(input, baseDir) {
       saturation: Math.round(finite(c.saturation,0,200,100)), brightness: Math.round(finite(c.brightness,0,200,100)),
       // Seconds to dissolve the current picture on this cue's layer to black
       // before this cue starts (0 = cut).
-      blackBefore: Math.round(finite(c.blackBefore,0,MAX_DISSOLVE,0)*100)/100 };
+      blackBefore: Math.round(finite(c.blackBefore,0,MAX_DISSOLVE,0)*100)/100,
+      // Operator memo / script cue shown with NEXT (v0.14).
+      note: String(c.note || '').replace(/[\r\n]+/g,' ').slice(0,300) };
   });
   const layers = Array.from({length:4},(_,i) => {
     const l = input.layers?.[i] || {};
@@ -60,8 +62,11 @@ function normalizeProject(input, baseDir) {
     // How standalone outputs map the canvas onto their window/monitor (LED processor input).
     fit:['contain','contain-topleft','stretch','cover'].includes(input.output?.fit)?input.output.fit:'contain' };
   const allowed=['pgm','pvw','layer0','layer1','layer2','layer3'];
+  // Standalone output windows to reopen with "출력 복원" (v0.14): source, monitor, fullscreen, fit.
+  const outputs=(Array.isArray(input.outputs)?input.outputs:[]).slice(0,10).filter(o=>o&&[...allowed,'multiview'].includes(o.source)).map(o=>({source:o.source,fullscreen:!!o.fullscreen,fit:['contain','contain-topleft','stretch','cover'].includes(o.fit)?o.fit:'contain',
+    display:o.display&&typeof o.display==='object'?{id:String(o.display.id??'').slice(0,40),x:Math.round(finite(o.display.x,-65536,65536,0)),y:Math.round(finite(o.display.y,-65536,65536,0)),width:Math.round(finite(o.display.width,1,65536,1920)),height:Math.round(finite(o.display.height,1,65536,1080)),index:Math.round(finite(o.display.index,0,15,0))}:null}));
   const views=Array.from({length:MAX_VIEWS},(_,i)=>allowed.includes(input.views?.[i])?input.views[i]:(i===0?'pgm':i===1?'pvw':`layer${(i-2)%4}`));
-  return { schema:'raon-player/1',name:String(input.name||'새 공연').slice(0,100),media,cues,layers,output,views };
+  return { schema:'raon-player/1',name:String(input.name||'새 공연').slice(0,100),media,cues,layers,output,outputs,views };
 }
 function normalizeTracks(c, ids) {
   // Legacy v0.12 single BGM fields become one BGM track.

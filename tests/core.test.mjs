@@ -78,3 +78,11 @@ test('output fit maps the LED canvas onto the output monitor',async()=>{
  assert.equal(normalizeProject({schema:'raon-player/1',media:[],cues:[],output:{fit:'stretch'}},'.').output.fit,'stretch');
  assert.equal(normalizeProject({schema:'raon-player/1',media:[],cues:[],output:{fit:'weird'}},'.').output.fit,'contain');
 });
+test('cue memos and saved output windows are normalized (v0.14)',()=>{
+ const base={schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'}]};
+ const p=normalizeProject({...base,cues:[{id:'c',mediaId:'v',note:'배우 퇴장\n후 GO'+'x'.repeat(400)}],outputs:[{source:'pgm',fullscreen:1,fit:'stretch',display:{id:123,x:2560,y:0,width:5400,height:1080,index:1}},{source:'bogus'},{source:'multiview',fit:'weird'}]},'.');
+ assert.equal(p.cues[0].note.startsWith('배우 퇴장 후 GO'),true);assert.equal(p.cues[0].note.length,300);
+ assert.equal(p.outputs.length,2);assert.deepEqual(p.outputs[0],{source:'pgm',fullscreen:true,fit:'stretch',display:{id:'123',x:2560,y:0,width:5400,height:1080,index:1}});
+ assert.deepEqual([p.outputs[1].fit,p.outputs[1].display],['contain',null]);
+ assert.deepEqual(normalizeProject({...base,cues:[]},'.').outputs,[]);
+});
