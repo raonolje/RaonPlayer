@@ -125,9 +125,32 @@ if(singleInstance)app.whenReady().then(async()=>{
  bind('save',async(project,saveAs=false)=>{
   let file=projectPath;if(!file||saveAs){const result=await dialog.showSaveDialog(main,{title:'프로젝트 저장',defaultPath:'공연.lmp',filters:[{name:'Raon Player Project',extensions:['lmp']}]});if(result.canceled)return null;file=result.filePath;}
   const base=path.dirname(file);const normalized=normalizeProject(project,base);
+  // Generated pingpong files live in this PC's app cache. Keep a copy next to
+  // the project ("<프로젝트> 핑퐁 파일") so opening the project — here or after
+  // copying the folder — finds them READY without regenerating.
+  const cacheDir=path.join(app.getPath('userData'),'loop-cache'),ppIds=new Set(normalized.cues.map(c=>c.playbackMediaId).filter(Boolean));
+  const keepDir=path.join(base,path.parse(file).name+' 핑퐁 파일');
+  for(const m of normalized.media){
+   if(!ppIds.has(m.id)||path.relative(cacheDir,m.path).startsWith('..'))continue;
+   try{
+    const st=await fsp.stat(m.path),target=path.join(keepDir,path.basename(m.path));await fsp.mkdir(keepDir,{recursive:true});
+    const same=await fsp.stat(target).then(t=>t.size===st.size).catch(()=>false);
+    if(!same){const temp=target+'.'+randomUUID()+'.tmp';await fsp.copyFile(m.path,temp);await fsp.rename(temp,target);}
+    m.path=target;const reg=media.get(m.id);if(reg)reg.path=target;
+   }catch{}
+  }
   normalized.media=normalized.media.map(m=>({id:m.id,name:m.name,path:path.relative(base,m.path)}));
   await atomicWrite(file,JSON.stringify(normalized,null,2));projectPath=file;return file;
  });
+ // A pingpong file that is gone (other PC, deleted cache) is dropped and its
+ // cue goes back to "핑퐁 파일 필요" so 일괄 생성 can rebuild it; the source
+ // video itself is still reported as missing if it is missing.
+ const settlePingpong=(project,loaded)=>{
+  const sources=new Set([...project.cues.map(c=>c.mediaId),...project.cues.flatMap(c=>(c.tracks||[]).map(t=>t.mediaId))]);
+  const gone=new Set(loaded.filter(m=>m.missing&&!sources.has(m.id)&&project.cues.some(c=>c.playbackMediaId===m.id)).map(m=>m.id));
+  for(const c of project.cues)if(gone.has(c.playbackMediaId))c.playbackMediaId=null;
+  return {media:loaded.filter(m=>!gone.has(m.id)),rebuild:gone.size};
+ };
  bind('package-project',async data=>{
   const p=normalizeProject(data,app.getPath('userData'));
   const actual=[];for(const m of p.media){const registered=media.get(m.id);if(!registered)throw new Error('누락 미디어를 먼저 다시 연결해 주세요.');await fsp.access(registered.path);actual.push(registered);}
@@ -144,7 +167,7 @@ if(singleInstance)app.whenReady().then(async()=>{
   const file=result.filePaths[0];const stat=await fsp.stat(file);if(stat.size>20*1024*1024)throw new Error('프로젝트 파일이 너무 큽니다.');
   const project=normalizeProject(JSON.parse(await fsp.readFile(file,'utf8')),path.dirname(file));const loaded=[];
   for(const m of project.media){try{loaded.push({...await register(m.path,m.id),name:m.name,cache:project.cues.some(c=>c.playbackMediaId===m.id)});}catch{media.delete(m.id);loaded.push({...m,missing:true,url:null,kind:'video'});}}
-  project.media=loaded;projectPath=file;return {project,path:file};
+  const settled=settlePingpong(project,loaded);project.media=settled.media;projectPath=file;return {project,path:file,rebuild:settled.rebuild};
  });
  bind('relink',async id=>{if(typeof id!=='string')throw new Error('미디어 ID 오류');const r=await dialog.showOpenDialog(main,{title:'누락 미디어 다시 연결',properties:['openFile']});return r.canceled?null:register(r.filePaths[0],id);});
  bind('pingpong',async(mediaId,cue)=>{
@@ -230,7 +253,7 @@ if(singleInstance)app.whenReady().then(async()=>{
  });
  bind('cancel-job',()=>{for(const child of jobs.values())child.kill();return true;});
  bind('autosave',async project=>{const normalized=normalizeProject(project,app.getPath('userData'));const text=JSON.stringify(normalized,null,2);autosaveQueue=autosaveQueue.catch(()=>{}).then(()=>atomicWrite(path.join(app.getPath('userData'),'recovery.lmp'),text));await autosaveQueue;return true;});
- bind('recovery',async()=>{try{await autosaveQueue;const data=JSON.parse(await fsp.readFile(path.join(app.getPath('userData'),'recovery.lmp'),'utf8'));const project=normalizeProject(data,app.getPath('userData'));const loaded=[];for(const m of project.media){try{loaded.push({...await register(m.path,m.id),name:m.name,cache:project.cues.some(c=>c.playbackMediaId===m.id)});}catch{media.delete(m.id);loaded.push({...m,missing:true,kind:'video'});}}project.media=loaded;projectPath=null;return project;}catch{return null;}});
+ bind('recovery',async()=>{try{await autosaveQueue;const data=JSON.parse(await fsp.readFile(path.join(app.getPath('userData'),'recovery.lmp'),'utf8'));const project=normalizeProject(data,app.getPath('userData'));const loaded=[];for(const m of project.media){try{loaded.push({...await register(m.path,m.id),name:m.name,cache:project.cues.some(c=>c.playbackMediaId===m.id)});}catch{media.delete(m.id);loaded.push({...m,missing:true,kind:'video'});}}project.media=settlePingpong(project,loaded).media;projectPath=null;return project;}catch{return null;}});
  const operatorLoad=main.loadURL('player://app/index.html');
  await engineHost.loadURL('player://engine/render-host.html');
  await operatorLoad;

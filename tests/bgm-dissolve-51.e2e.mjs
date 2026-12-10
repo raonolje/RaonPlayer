@@ -42,7 +42,8 @@ try{
    {id:'door',mediaId:mSfx.id,kind:'sfx',volume:1,loop:false,offset:0,start:'manual',delay:0,channels:[4,5]}]}),
   cue('next',mBlue,{blackBefore:1}),
   cue('gray',mRed,{saturation:0,brightness:200}),
-  cue('stream',mBig,{mode:'full'})]);
+  cue('stream',mBig,{mode:'full'}),
+  cue('pp',mRamp,{mode:'pingpong',out:3})]);
  const ready=()=>page.waitForFunction(()=>document.getElementById('readyState').textContent==='READY',null,{timeout:120000});
  await page.evaluate(s=>window.playerDiagnostics.loadProject(s),project);await ready();
  const prep=await host.evaluate(()=>{const d=window.playbackEngine.prepared;return {channels:d.cache?.audio?.numberOfChannels,tracks:[...d.tracks.keys()],routed:!!d.tracks.get('door')?.router};});
@@ -103,7 +104,12 @@ try{
  checks.push(`4K full-clip loop streamed from file: ${st.swaps} wraps in 5 s, canvas ${st.canvas.width}x${st.canvas.height}`);
  // Chunked pingpong file (4K → 3 reverse chunks), frame order verified.
  await page.locator('#black').click();
- const pp=await page.evaluate(id=>window.native.pingpong(id,{in:0,out:3}),mRamp.id);
+ // 핑퐁 일괄 생성 button builds every pingpong cue that has no file yet.
+ assert.equal(await page.locator('#pingpongAll').textContent(),'핑퐁 일괄 생성 (1)');
+ await page.locator('#pingpongAll').click();
+ await page.waitForFunction(()=>window.playerDiagnostics.getState().cues.find(c=>c.id==='pp').playbackMediaId&&!document.getElementById('job').open,null,{timeout:300000});
+ const pp=await page.evaluate(()=>{const s=window.playerDiagnostics.getState();return s.media.find(m=>m.id===s.cues.find(c=>c.id==='pp').playbackMediaId);});
+ assert.ok(await page.locator('#pingpongAll').isDisabled(),'batch button should be idle when nothing is pending');
  // Per-frame brightness of source and result: result must be source frames
  // 0…89 followed by 88…1 (no repeated endpoints, no duplicates at chunk joins).
  const luma=file=>[...execFileSync(ffmpeg,['-v','error','-i',file,'-vf','scale=1:1:flags=area,format=gray','-f','rawvideo','-'],{maxBuffer:1<<20})];
@@ -117,6 +123,21 @@ try{
  const savedCues=JSON.parse(await fs.readFile(saved,'utf8')).cues;
  assert.equal(savedCues[0].tracks.length,2);assert.deepEqual(savedCues[0].tracks[1].channels,[4,5]);assert.equal(savedCues[0].tracks[0].offset,3);assert.equal(savedCues[2].saturation,0);assert.equal(savedCues[3].mode,'full');
  checks.push('project save keeps audio tracks (offset, channels), colour and full-loop mode');
+ // The pingpong file is kept next to the project and referenced relatively.
+ const savedProject=JSON.parse(await fs.readFile(saved,'utf8')),ppCue=savedProject.cues.find(c=>c.id==='pp'),ppMedia=savedProject.media.find(m=>m.id===ppCue.playbackMediaId);
+ assert.ok(ppMedia.path.startsWith('왕복 핑퐁 파일'),'pingpong path: '+ppMedia.path);
+ const kept=path.join(out,ppMedia.path);assert.equal((await fs.stat(kept)).size,(await fs.stat(pp.path)).size);
+ // Reopen: READY straight away (no regeneration).
+ await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},saved);
+ await page.locator('#openProject').click();await page.waitForFunction(()=>document.querySelectorAll('#cueList tr').length===5);
+ await page.evaluate(()=>window.playerDiagnostics.select('pp'));await ready();
+ checks.push(`pingpong file kept beside the project ("${path.dirname(ppMedia.path)}"); reopened project is READY without regenerating`);
+ // Another PC without the file: the cue goes back to "needs file" and the batch button offers it.
+ await fs.rm(kept);await fs.rm(pp.path,{force:true});
+ await page.locator('#openProject').click();await page.waitForFunction(()=>document.querySelectorAll('#cueList tr').length===5);
+ const reopened=await page.evaluate(()=>({pp:window.playerDiagnostics.getState().cues.find(c=>c.id==='pp').playbackMediaId,button:document.getElementById('pingpongAll').textContent,status:document.getElementById('statusMessage').textContent}));
+ assert.equal(reopened.pp,null);assert.equal(reopened.button,'핑퐁 일괄 생성 (1)');assert.ok(reopened.status.includes('핑퐁 파일 1개'),reopened.status);
+ checks.push('missing pingpong file on reopen: cue returns to "needs file", batch button shows (1)');
  // Remove a media file from the library (confirm dialog accepted).
  await page.evaluate(()=>{window.confirm=()=>true;});
  await page.locator('.media-item').filter({hasText:'sfx-silent.wav'}).getByRole('button',{name:'빼기'}).click();

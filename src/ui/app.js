@@ -10,7 +10,7 @@ const CHANNELS=['L','R','C','LFE','SL','SR'];
 const MODE_LABEL={once:'한 번',full:'전체 반복',loop:'구간 반복',pingpong:'핑퐁 ↔'};
 const START_LABEL={cue:'큐와 함께',manual:'수동',delay:'지연'};
 const channelLabel=n=>!n?'—':n===6?'5.1':n===8?'7.1':n===1?'MONO':n===2?'STEREO':n+'ch';
-const initial=()=>({schema:'raon-player/1',name:'새 공연',media:[],cues:[],layers:Array.from({length:4},()=>({opacity:1,enabled:true,mute:true,fit:'contain',x:0,y:0,scale:1})),output:{width:1920,height:1080,fps:60,auto:true},views:Array.from({length:10},(_,i)=>i===0?'pgm':i===1?'pvw':`layer${(i-2)%4}`)});
+const initial=()=>({schema:'raon-player/1',name:'새 공연',media:[],cues:[],layers:Array.from({length:4},(_,i)=>({opacity:1,enabled:true,mute:i>0,fit:'contain',x:0,y:0,scale:1})),output:{width:1920,height:1080,fps:60,auto:true},views:Array.from({length:10},(_,i)=>i===0?'pgm':i===1?'pvw':`layer${(i-2)%4}`)});
 
 init().catch(e=>{console.error(e);$('statusMessage').textContent=e.message;$('statusMessage').className='error';});
 
@@ -77,6 +77,8 @@ async function init(){
    const values=[String(i+1).padStart(2,'0'),c.name,'L'+(c.layer+1),range,modeLabel,label];
    values.forEach((v,index)=>{const td=row.children[index];if(td.textContent!==v)td.textContent=v;if(index===5){const cls=label==='READY'?'ready':label==='MISSING'?'error':'';if(td.className!==cls)td.className=cls;}});
   });$('queueEmpty').hidden=state.cues.length>0;$('cueCount').textContent=String(state.cues.length);
+  const pending=state.cues.filter(c=>c.mode==='pingpong'&&!c.playbackMediaId).length,ppLabel=pending?`핑퐁 일괄 생성 (${pending})`:'핑퐁 일괄 생성';
+  if($('pingpongAll').textContent!==ppLabel)$('pingpongAll').textContent=ppLabel;$('pingpongAll').disabled=!pending||!environment.ffmpeg;
  }
  function inspector(){
   const c=selected();const fields=['cueName','cueLayer','cueIn','cueOut','cueMode','cueAuto',...EXTRA_FIELDS,'editTracks','resetColor'];fields.forEach(id=>$(id).disabled=!c);
@@ -188,7 +190,7 @@ async function init(){
  $('resume').onclick=()=>{engine.resume();$('programState').textContent='ON AIR';status('재생을 재개했습니다.');};
  $('black').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');pendingAuto=null;++projectSerial;engine.black();$('pgmEmpty').hidden=true;$('programTitle').textContent='BLACK';$('programState').textContent='BLACK';renderLayers();renderQueue();status('출력을 BLACK으로 전환했습니다.');});
  $('lock').onclick=()=>{locked=!locked;engine.sync(state,locked);$('lock').textContent='출력 잠금 '+(locked?'켜짐':'꺼짐');$('lock').classList.toggle('locked',locked);$('go').disabled=locked||!engine.prepared?.ready;renderLayers();status(locked?'GO·BLACK·레이어 조작을 잠갔습니다.':'출력 잠금을 해제했습니다.');};
- $('openProject').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');const result=await window.native.open();if(result)await loadProject(result.project);});
+ $('openProject').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');const result=await window.native.open();if(result){await loadProject(result.project);if(result.rebuild)status(`핑퐁 파일 ${result.rebuild}개가 이 PC에 없습니다 · "핑퐁 일괄 생성"으로 다시 만드세요.`,true);}});
  $('saveProject').onclick=action(async()=>{const result=await window.native.save(state);if(result){dirty=false;clearTimeout(autosaveTimer);$('projectName').textContent=result.split(/[\\/]/).at(-1);$('dirtyStatus').textContent='저장 완료';status('프로젝트 저장: '+result);}});
  $('demoProject').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');await loadProject(await window.native.demo());status('데모 준비 완료 · GO를 차례로 눌러 레이어와 알파 합성을 확인하세요.');});
  $('packageProject').onclick=action(async()=>{status('미디어와 루프 캐시를 패키지로 복사 중…');$('packageProject').disabled=true;try{const file=await window.native.packageProject(state);status(file?'공연 패키지 저장 완료: '+file:'패키지 저장을 취소했습니다.');}finally{$('packageProject').disabled=false;}});
@@ -275,9 +277,29 @@ async function init(){
  }
  $('prepareLoop').onclick=action(async()=>{
   const c=selected();if(!c||c.mode!=='pingpong')return;$('job').querySelector('h2').textContent='핑퐁 파일 생성 중';$('job').querySelector('p').textContent='선택한 구간의 정방향 + 역방향 영상을 조각으로 나눠 로컬에서 만듭니다. 고해상도 영상은 몇 분 걸릴 수 있습니다. 영상 전용이며, 소리는 오디오 트랙으로 넣으세요.';$('job').showModal();$('jobProgress').textContent='준비 중…';
-  try{const result=await window.native.pingpong(c.mediaId,c);state.media.push(result);c.playbackMediaId=result.id;mark();renderLibrary();await selectCue(c.id);status('핑퐁 파일 준비 완료 · 영상 전용');}finally{$('job').close();inspector();}
+  try{attachPingpong(c,await window.native.pingpong(c.mediaId,c));mark();renderLibrary();await selectCue(c.id);status('핑퐁 파일 준비 완료 · 영상 전용 · 프로젝트를 저장하면 핑퐁 파일도 프로젝트 옆에 함께 보관됩니다.');}finally{$('job').close();inspector();}
  });
- $('cancelJob').onclick=()=>window.native.cancelJob();$('job').addEventListener('cancel',e=>{e.preventDefault();window.native.cancelJob();});window.native.onJob(data=>{$('jobProgress').textContent=data.text;});
+ // Same rendered file → one media entry (the same cue range always gives the same file).
+ function attachPingpong(c,result){const existing=state.media.find(m=>m.path===result.path);if(existing)c.playbackMediaId=existing.id;else{state.media.push(result);c.playbackMediaId=result.id;}}
+ // 핑퐁 일괄 생성: every pingpong cue without a file, one after another.
+ let jobPrefix='',batchCancelled=false;
+ $('pingpongAll').onclick=action(async()=>{
+  if(!environment.ffmpeg)throw new Error('핑퐁 파일을 만들려면 FFmpeg가 필요합니다.');
+  const targets=state.cues.filter(c=>c.mode==='pingpong'&&!c.playbackMediaId&&!mediaById(c.mediaId)?.missing);
+  if(!targets.length){status('모든 핑퐁 큐에 파일이 준비돼 있습니다.');return;}
+  $('job').querySelector('h2').textContent=`핑퐁 파일 일괄 생성 · ${targets.length}개`;$('job').querySelector('p').textContent='핑퐁 큐의 정방향 + 역방향 파일을 차례로 만듭니다. 이미 만든 구간은 바로 넘어갑니다. 끝나면 프로젝트를 저장하세요. 핑퐁 파일이 프로젝트 옆 폴더에 함께 보관됩니다.';
+  batchCancelled=false;$('job').showModal();const failed=[];let done=0;
+  try{
+   for(const [i,c] of targets.entries()){
+    if(batchCancelled)break;jobPrefix=`${i+1}/${targets.length} · ${c.name}`;$('jobProgress').textContent=jobPrefix+' · 준비 중…';
+    try{attachPingpong(c,await window.native.pingpong(c.mediaId,c));done++;mark();renderQueue();}
+    catch(e){if(batchCancelled)break;failed.push(`${c.name}: ${e.message.replace(/^Error invoking remote method 'pingpong': (Error: )?/,'')}`);}
+   }
+  }finally{jobPrefix='';$('job').close();renderLibrary();renderQueue();inspector();}
+  const sel=selected();if(sel&&targets.includes(sel)&&sel.playbackMediaId)await selectCue(sel.id);
+  status(batchCancelled?`핑퐁 일괄 생성을 취소했습니다 · ${done}개 완료`:failed.length?`핑퐁 ${done}개 완료, ${failed.length}개 실패 · ${failed.join(' / ')}`:`핑퐁 파일 ${done}개 준비 완료 · 프로젝트를 저장하면 핑퐁 파일도 함께 보관됩니다.`,!!failed.length);
+ });
+ $('cancelJob').onclick=()=>{batchCancelled=true;window.native.cancelJob();};$('job').addEventListener('cancel',e=>{e.preventDefault();batchCancelled=true;window.native.cancelJob();});window.native.onJob(data=>{$('jobProgress').textContent=(jobPrefix?jobPrefix+' · ':'')+data.text;});
  document.addEventListener('keydown',e=>{
   if(e.ctrlKey&&e.key.toLowerCase()==='s'&&!$('settings').open&&!$('job').open){e.preventDefault();document.activeElement?.blur();$('saveProject').click();return;}
   if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('settings').open||$('job').open||$('tracksDialog').open)return;
@@ -312,6 +334,6 @@ async function init(){
  engine.onAudioTest=d=>{if(d.done){status('5.1 채널 테스트 완료 · L → R → C → LFE → SL → SR 순서로 들렸는지 확인하세요.');return;}status(`채널 테스트 ${d.channel+1}/6 · ${d.name}${d.outputChannels<6?` · ⚠ 현재 ${d.outputChannels}채널 출력이라 다운믹스됩니다`:''}`);};
  $('toolsStatus').textContent=environment.ffmpeg?'FFmpeg 연결됨':'FFmpeg 없음 · 기본 재생 가능';
  renderLibrary();renderQueue();renderLayers();renderSettings();inspector();
- status('준비 완료 · 기본 오디오는 음소거입니다. 레이어에서 개별 해제할 수 있습니다.');
+ status('준비 완료 · 레이어 01 영상 소리는 켜져 있고, 02–04는 음소거로 시작합니다. 오른쪽 레이어 패널에서 바꿀 수 있습니다.');
 }
 
