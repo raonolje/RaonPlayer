@@ -183,3 +183,75 @@ kbd{display:inline-block;border:1px solid #3b5c71;border-bottom-width:2px;border
 .center{overflow:auto}
 .output-line span{flex:1;font-size:11px;line-height:1.4}
 .output-line select{width:auto;max-width:150px;margin:0 6px;padding:5px}
+/* ---- v0.14.1 디지털 믹서 ---- */
+.mixer{padding:10px 10px 8px;background:linear-gradient(#0b1826,#07111b);border-color:#1f3a50}
+.mixer .meter-head{height:18px;flex-wrap:nowrap;overflow:hidden}
+.mixer .meter-head strong{letter-spacing:.02em}
+.mixer-strips{display:grid;grid-template-columns:20px repeat(6,minmax(0,1fr)) minmax(0,1.25fr);gap:3px;position:relative;align-items:start}
+.mixer-scale{position:relative;height:132px;margin-top:21px}
+.mixer-scale span{position:absolute;right:1px;transform:translateY(50%);font-size:8px;color:#5f7a90;font-variant-numeric:tabular-nums;line-height:1}
+.mixer-scale span.zero{color:var(--text)}
+.strip{display:grid;grid-template-rows:auto 132px auto auto;justify-items:center;gap:4px;padding:3px 0 4px;border-radius:5px;background:#0d1f2f;border:1px solid #17304a;min-width:0}
+.strip.master{background:#14243a;border-color:#2c4a6a}
+.strip-name{font-size:10px;font-weight:700;color:#bcd2e2;line-height:13px;white-space:nowrap}
+.strip.master .strip-name{color:var(--cyan)}
+.strip-body{display:flex;gap:3px;height:132px;align-items:stretch}
+.strip-meter{position:relative;width:5px;background:#02070d;border-radius:2px;overflow:hidden}
+.strip-meter .meter-peak.clip{background:#ff5a5a;opacity:1}
+.fader-track{position:relative;width:14px;cursor:ns-resize;touch-action:none;outline:none}
+.fader-track::before{content:"";position:absolute;left:5px;width:4px;top:0;bottom:0;border-radius:2px;background:#020911;box-shadow:inset 0 0 0 1px #1a3046}
+.fader-zero{position:absolute;left:0;right:0;height:1px;background:#3f5b72;transform:translateY(50%)}
+.fader-cap{position:absolute;left:-2px;width:18px;height:18px;border-radius:3px;background:linear-gradient(#dfe7ee,#93a6b6 45%,#6f8496 55%,#c5d1db);box-shadow:0 2px 4px #0009,inset 0 0 0 1px #0006;transition:bottom .04s linear}
+.fader-cap::after{content:"";position:absolute;left:2px;right:2px;top:8px;height:2px;background:#11202d}
+.strip.master .fader-cap{background:linear-gradient(#ffd9dd,#e56b78 45%,#c4505e 55%,#f3a5ae)}
+.strip.master .fader-cap::after{background:#3b0d14}
+.fader-track:focus-visible .fader-cap,.strip.dragging .fader-cap{box-shadow:0 0 0 2px var(--cyan),0 2px 4px #0009}
+.strip.changed .strip-db{color:#f5c542;border-color:#6b5a1d}
+.strip-db{width:100%;max-width:38px;padding:2px 1px!important;font-size:10px!important;text-align:center;font-variant-numeric:tabular-nums;background:#03101b;border:1px solid #1d3346;border-radius:3px;color:var(--text)}
+.strip-db:focus{border-color:var(--cyan);outline:none}
+.strip .fader-mute{width:calc(100% - 6px);max-width:34px;padding:2px 0!important}
+.strip.muted{background:#2a1118;border-color:#5a2230}
+.strip.muted .fader-cap{filter:grayscale(1) brightness(.7)}
+.mixer-foot{display:flex;align-items:center;gap:6px;height:24px;margin-top:6px;font-size:10px}
+.mixer-foot #meterFaderState{color:#f5c542;visibility:hidden;white-space:nowrap}
+.mixer-foot #meterFaderState.on{visibility:visible}
+.mixer-hint{flex:1;color:#55718a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px;text-align:right}
+.mixer-foot button{padding:2px 8px;font-size:10px;white-space:nowrap}
+/* 숫자 입력 칸 (채도·명도·불투명도) */
+.num-box{width:56px!important;padding:3px 4px!important;margin:0 2px 0 6px;font-size:12px!important;text-align:right;font-variant-numeric:tabular-nums;color:var(--cyan);font-weight:600}
+.num-box:focus{outline:1px solid var(--cyan)}
+.color-field{display:grid;gap:6px;align-content:end;font-size:11px;color:var(--muted)}
+.color-field>span{display:flex;align-items:center;white-space:nowrap}
+.color-field input[type=range]{width:100%}
+.layer-controls{display:flex;align-items:center;gap:4px}
+.layer-controls input[type=range]{flex:1;min-width:0}
+.layer-controls .num-box{width:50px!important;margin-left:4px}
+.num-unit{font-size:10px;color:var(--muted)}
+/* ---- v0.14.1 PGM 타임라인 ---- */
+.pgm-scrub{display:flex;gap:8px;align-items:center;padding:8px 10px 10px;background:linear-gradient(#0a1a29,#081521);border-top:1px solid #17304a}
+.seek-jump{display:inline-flex;align-items:center;gap:3px;height:30px;padding:0 9px 0 7px!important;border-radius:15px!important;background:#10263a;border:1px solid #2a4862;color:var(--text);font-size:12px;line-height:1}
+.seek-jump svg{width:15px;height:15px;fill:currentColor}
+.seek-jump b{font-weight:700;font-variant-numeric:tabular-nums}
+.seek-jump:not(:disabled):hover{border-color:var(--cyan);color:var(--cyan);background:#0f3040}
+.seek-jump:disabled{opacity:.4}
+.seek-time{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text);min-width:52px;text-align:center;font-weight:600}
+.seek-time.left{color:var(--muted)}
+.seek-bar{flex:1;min-width:0;display:flex;align-items:center}
+#pgmSeek{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;padding:0;margin:0;cursor:pointer;--p:0%}
+#pgmSeek::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--red) 0,var(--red) var(--p),#1c3449 var(--p),#1c3449 100%)}
+#pgmSeek::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-5px;border-radius:50%;background:#fff;border:3px solid var(--red);box-shadow:0 0 0 3px #ff657533}
+#pgmSeek:disabled{cursor:default}
+#pgmSeek:disabled::-webkit-slider-runnable-track{background:#16293a}
+#pgmSeek:disabled::-webkit-slider-thumb{border-color:#46627a;box-shadow:none;background:#8aa}
+.pgm-scrub select{width:74px;height:30px;padding:3px 6px;border-radius:15px;text-align:center}
+.mixer{padding:10px 8px 8px}
+.mixer-strips{grid-template-columns:16px repeat(6,minmax(0,1fr)) minmax(0,1.2fr);gap:2px}
+.mixer-scale span{font-size:7.5px}
+.strip-db{max-width:none;padding:2px 0!important;font-size:9.5px!important;letter-spacing:-.4px;border-radius:2px}
+.strip{padding:3px 1px 4px}
+.monitor.program{container-type:inline-size;container-name:pgm}
+@container pgm (max-width:760px){
+ .pgm-scrub{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"now bar left" "back fwd rate";row-gap:6px}
+ .pgm-scrub #seekNow{grid-area:now}.pgm-scrub .seek-bar{grid-area:bar}.pgm-scrub #seekLeft{grid-area:left}
+ .pgm-scrub #seekBack{grid-area:back;justify-self:start}.pgm-scrub #seekFwd{grid-area:fwd;justify-self:start}.pgm-scrub select{grid-area:rate;justify-self:end}
+}

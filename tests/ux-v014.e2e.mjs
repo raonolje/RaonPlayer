@@ -11,7 +11,7 @@ try{
  const bw=await app.browserWindow(page);await bw.evaluate(w=>w.setContentSize(1920,1080));
  const shot=async name=>{if(!out)return;fs.mkdirSync(out,{recursive:true});const png=await bw.evaluate(async w=>(await w.webContents.capturePage()).toPNG().toString('base64'));fs.writeFileSync(path.join(out,name),Buffer.from(png,'base64'));};
  const text=id=>page.evaluate(id=>document.getElementById(id).textContent,id);
- await page.evaluate(()=>window.playerDiagnostics.setShowMode(false));
+ await page.evaluate(()=>{window.playerDiagnostics.setShowMode(false);window.playerDiagnostics.faders({gains:[0,0,0,0,0,0],mutes:[false,false,false,false,false,false],master:0,masterMute:false});});
  await page.evaluate(async()=>{const p=await window.native.demo();p.layers=p.layers.map(l=>({...l,mute:true}));p.cues=p.cues.map((c,i)=>({...c,note:i===1?'배우 퇴장 후 GO':'' ,mode:i===0?'once':c.mode}));await window.playerDiagnostics.loadProject(p);});
  await page.waitForFunction(()=>document.getElementById('readyState').textContent==='READY',null,{timeout:20000});
  ok('version label',/^v\d+\.\d+\.\d+/.test(await page.evaluate(()=>document.querySelector('.app-version').textContent)));
@@ -58,6 +58,31 @@ try{
  const f=await page.evaluate(async()=>{window.playerDiagnostics.faders({gains:[-6,0,0,-40,0,0],mutes:[false,true,false,false,false,false],master:-3,masterMute:false});await new Promise(r=>setTimeout(r,400));await window.playerDiagnostics.getEngine().command('stats');return window.playerDiagnostics.getEngine().audio?.faders;});
  ok('faders applied',f&&f.gains[0]===-6&&f.mutes[1]===true&&f.master===-3,JSON.stringify(f));
  await page.evaluate(()=>window.playerDiagnostics.faders({gains:[0,0,0,0,0,0],mutes:[false,false,false,false,false,false],master:0,masterMute:false}));
+ // v0.14.1 mixer: panel height fixed while adjusting, click on the track does not jump, drag / wheel / typed dB, mute.
+ const panel=()=>page.evaluate(()=>[Math.round(document.querySelector('.audio-meter').getBoundingClientRect().height),Math.round(document.getElementById('ramPinAll').getBoundingClientRect().top)]);
+ const gains=()=>page.evaluate(()=>window.playerDiagnostics.faders().gains);const p0=await panel();
+ const capAt=i=>page.evaluate(i=>{const b=document.querySelectorAll('.fader-cap')[i].getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};},i);
+ let cp=await capAt(0);await page.mouse.move(cp.x,cp.y);await page.mouse.down();await page.mouse.move(cp.x,cp.y+30,{steps:4});await page.mouse.up();
+ ok('fader drag',(await gains())[0]===-9,String((await gains())[0]));
+ const tr=await page.evaluate(()=>{const b=document.querySelectorAll('.fader-track')[1].getBoundingClientRect();return {x:b.x+b.width/2,y:b.bottom-4};});await page.mouse.click(tr.x,tr.y);ok('click does not jump',(await gains())[1]===0);
+ cp=await capAt(2);await page.mouse.move(cp.x,cp.y);await page.mouse.wheel(0,-100);await page.mouse.wheel(0,-100);await new Promise(r=>setTimeout(r,150));ok('fader wheel',(await gains())[2]===1,String((await gains())[2]));
+ await page.fill('.strip:nth-child(5) .strip-db','-12.5');await page.keyboard.press('Enter');ok('typed dB',(await gains())[3]===-12.5);
+ await page.fill('.strip:nth-child(8) .strip-db','-inf');await page.keyboard.press('Enter');ok('typed -inf master',await page.evaluate(()=>window.playerDiagnostics.faders().master===-40));
+ await page.click('.strip:nth-child(6) .fader-mute');ok('strip mute',await page.evaluate(()=>window.playerDiagnostics.faders().mutes[4]===true&&document.querySelectorAll('.strip')[4].classList.contains('muted')));
+ ok('mixer panel does not move',JSON.stringify(await panel())===JSON.stringify(p0),JSON.stringify([p0,await panel()]));
+ await page.click('#faderReset');ok('0 dB reset',await page.evaluate(()=>{const f=window.playerDiagnostics.faders();return f.gains.every(v=>v===0)&&!f.mutes.some(Boolean)&&f.master===0;}));
+ // Typed saturation / brightness.
+ await page.fill('#saturationNum','140');await page.keyboard.press('Enter');await page.fill('#brightnessNum','250');await page.keyboard.press('Enter');
+ ok('typed saturation / brightness',await page.evaluate(()=>{const c=window.playerDiagnostics.getState().cues.find(c=>c.id===document.querySelector('#cueList tr.selected')?.dataset.id);return c.saturation===140&&c.brightness===200&&document.getElementById('brightnessNum').value==='200'&&document.getElementById('cueSaturation').value==='140';}));
+ // ±10 s on the PGM timeline.
+ await page.waitForFunction(()=>document.getElementById('readyState').textContent==='READY',null,{timeout:20000});await page.evaluate(()=>window.playerDiagnostics.go());await page.waitForFunction(()=>document.getElementById('programState').textContent==='ON AIR');
+ await new Promise(r=>setTimeout(r,300));await page.click('#hold');await new Promise(r=>setTimeout(r,200));
+ ok('seek buttons on air',await page.evaluate(()=>!document.getElementById('seekBack').disabled&&!document.getElementById('seekFwd').disabled));
+ await page.click('#seekFwd');await new Promise(r=>setTimeout(r,250));const tEnd=await page.evaluate(()=>{const d=window.playerDiagnostics.getEngine().active.filter(Boolean).at(-1);return d.out-d.time;});
+ await page.click('#seekBack');await new Promise(r=>setTimeout(r,250));const tIn=await page.evaluate(()=>{const d=window.playerDiagnostics.getEngine().active.filter(Boolean).at(-1);return d.time-d.in;});
+ ok('±10 s clamps to the clip',tEnd<0.5&&tIn<0.6,`end ${tEnd.toFixed(2)} · in ${tIn.toFixed(2)}`);
+ await page.click('#hold');
+ await shot('ux-mixer-1920.png');
  // Settings tabs.
  await page.click('#showOutputs');await page.click('#settings .tab[data-tab="audio"]');ok('tabs',await page.evaluate(()=>!document.querySelector('[data-panel="audio"]').hidden&&document.querySelector('[data-panel="outputs"]').hidden));await shot('ux-settings.png');
  ok('display label',/1번 · \d+×\d+/.test(await page.evaluate(()=>document.getElementById('displaySelect').options[0]?.text||'')));

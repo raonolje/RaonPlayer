@@ -35,8 +35,12 @@
      <div class="screen"><canvas id="pgm" width="1920" height="1080"></canvas><div id="pgmEmpty" class="empty-monitor">공연 출력 대기<small>준비된 큐에서 GO를 누르세요</small></div></div>
      <div class="monitor-foot"><span id="programTime">00:00.000</span><span id="renderInfo">GPU 합성</span></div>
      <div class="pgm-scrub" title="맨 위 레이어의 송출 중 영상: 타임라인 이동 · 재생 속도">
-      <input id="pgmSeek" type="range" min="0" max="1000" step="1" value="0" disabled aria-label="타임라인 이동">
-      <select id="pgmRate" disabled aria-label="재생 속도"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+      <button id="seekBack" class="seek-jump" disabled title="10초 전 (←)" aria-label="10초 전"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg><b>10</b></button>
+      <span id="seekNow" class="seek-time">00:00.0</span>
+      <div class="seek-bar"><input id="pgmSeek" type="range" min="0" max="1000" step="1" value="0" disabled aria-label="타임라인 이동"></div>
+      <span id="seekLeft" class="seek-time left">-00:00.0</span>
+      <button id="seekFwd" class="seek-jump" disabled title="10초 뒤 (→)" aria-label="10초 뒤"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg><b>10</b></button>
+      <select id="pgmRate" disabled aria-label="재생 속도" title="재생 속도 (오디오 트랙은 정상 속도)"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
      </div>
     </div>
    </div>
@@ -76,8 +80,8 @@
     </div>
     <div class="cue-fields cue-extra">
      <button id="editTracks" class="small" disabled title="BGM·효과음 트랙 추가·편집 (시작 위치, 시작 방식, 5.1 채널)">♪ 오디오 트랙 <b id="trackCount">0</b></button>
-     <label><span>채도 <output id="saturationValue">100%</output></span><input id="cueSaturation" type="range" min="0" max="200" step="1" value="100" disabled></label>
-     <label><span>명도 <output id="brightnessValue">100%</output></span><input id="cueBrightness" type="range" min="0" max="200" step="1" value="100" disabled></label>
+     <div class="color-field"><span>채도 <input id="saturationNum" class="num-box" type="number" min="0" max="200" step="1" value="100" disabled aria-label="채도 숫자 입력 (%)" title="0–200 · Enter">%</span><input id="cueSaturation" type="range" min="0" max="200" step="1" value="100" disabled aria-label="채도"></div>
+     <div class="color-field"><span>명도 <input id="brightnessNum" class="num-box" type="number" min="0" max="200" step="1" value="100" disabled aria-label="명도 숫자 입력 (%)" title="0–200 · Enter">%</span><input id="cueBrightness" type="range" min="0" max="200" step="1" value="100" disabled aria-label="명도"></div>
      <button id="resetColor" class="small" disabled title="채도·명도를 100%로">색 초기화</button>
      <label title="이 큐를 GO하면 같은 레이어의 현재 영상을 지정 시간 동안 블랙으로 디졸브한 뒤 이 큐를 시작합니다. 0 = 바로 전환">시작 전 블랙 디졸브 · 초<input id="cueBlackBefore" type="number" min="0" max="30" step="0.1" disabled></label>
     </div>
@@ -85,7 +89,11 @@
    <div id="trackPanel" class="track-panel"></div>
   </section>
   <aside class="layers">
-   <section class="audio-meter" title="출력되는 5.1 신호의 채널별 레벨(dBFS, 볼륨 적용 후). 슬라이더로 채널별 볼륨을 공연 중에도 바로 조절합니다(더블 클릭 = 0 dB, M = 음소거). 장치가 스테레오면 실제 소리는 다운믹스됩니다."><div class="meter-head"><strong>오디오 미터 · 볼륨</strong><span id="meterFaderState" class="warn"></span><span id="meterMode">—</span></div><div id="meterBars" class="meter-bars"></div></section>
+   <section class="audio-meter mixer" title="출력되는 5.1 신호의 채널별 레벨(볼륨 적용 후)과 채널별 볼륨. 공연 중에도 바로 반영됩니다. 장치가 스테레오면 실제 소리는 다운믹스됩니다.">
+    <div class="meter-head"><strong>오디오 믹서</strong><span id="meterMode">—</span></div>
+    <div id="meterBars" class="mixer-strips"></div>
+    <div class="mixer-foot"><span id="meterFaderState" title="0 dB가 아니거나 음소거된 채널이 있습니다">● 볼륨 조정됨</span><span class="mixer-hint"></span><button id="faderReset" class="small" title="모든 채널 0 dB, 음소거 해제">0 dB 리셋</button></div>
+   </section>
    <section class="ram-cache" title="큐의 영상·핑퐁·오디오 파일을 READY 전에 메모리에 모두 올려 디스크·네트워크 드라이브 지연 없이 재생합니다. 예산은 PC 메모리의 70%."><div class="meter-head"><strong>메모리 캐시</strong><span id="ramText">—</span></div><div class="ram-bar"><div id="ramFill"></div></div><button id="ramPinAll" class="small">전체 미리 올리기</button></section>
    <div class="section-head"><h2>합성 레이어</h2><span>4 LAYERS · 04가 맨 위</span></div>
    <div id="layerList"></div>
@@ -148,6 +156,7 @@
   <tr><td><kbd>Space</kbd></td><td>GO (입력칸에서 글자를 쓰는 중이 아니면 항상)</td></tr>
   <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>NEXT 큐 고르기 (이전 / 다음)</td></tr>
   <tr><td><kbd>P</kbd></td><td>일시정지 / 재개</td></tr>
+  <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>PGM 타임라인 10초 전 / 10초 뒤 (공연 모드·출력 잠금 중에는 꺼짐)</td></tr>
   <tr><td><kbd>B</kbd> <kbd>B</kbd></td><td>BLACK (2초 안에 두 번) · <kbd>Esc</kbd> 취소</td></tr>
   <tr><td><kbd>L</kbd></td><td>출력 잠금 켜기 / 끄기</td></tr>
   <tr><td><kbd>F2</kbd></td><td>공연 모드 켜기 / 끄기</td></tr>
