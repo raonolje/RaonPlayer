@@ -65,3 +65,16 @@ test('audio tracks, colour and dissolve are validated; v0.12 BGM fields migrate 
  const plain=normalizeProject({...base,cues:[{id:'c',mediaId:'v'}]},'.').cues[0];
  assert.deepEqual([plain.tracks,plain.saturation,plain.brightness,plain.blackBefore],[[],100,100,0]);
 });
+test('output fit maps the LED canvas onto the output monitor',async()=>{
+ const {outputFitRect,outputFitLayer,normalizeOutputFit,describeOutputFit}=await import('../src/ui/output-fit.js');
+ const led={width:11120,height:1680},mon={width:5400,height:1080},near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`);
+ const fit=outputFitRect(led,mon,'contain');near(fit.width,5400);near(fit.height,1680*5400/11120);near(fit.x,0);near(fit.y,(1080-fit.height)/2);
+ const top=outputFitRect(led,mon,'contain-topleft');near(top.y,0);near(top.height,fit.height);
+ const layer=outputFitLayer(led,mon,'contain-topleft');assert.equal(layer.fit,'contain');near(layer.x,0);near(layer.y,(top.height-1080)/2);
+ const st=outputFitRect(led,mon,'stretch');assert.deepEqual([st.width,st.height],[5400,1080]);assert.equal(outputFitLayer(led,mon,'stretch').fit,'stretch');
+ const cover=outputFitRect(led,mon,'cover');near(cover.height,1080);near(cover.width,11120*1080/1680);assert.ok(cover.x<0);
+ assert.deepEqual(outputFitLayer(led,mon,'contain'),{enabled:true,opacity:1,fit:'contain',scale:1,x:0,y:0});
+ assert.equal(normalizeOutputFit('bogus'),'contain');assert.match(describeOutputFit(led,mon,'contain'),/검은 여백 세로 264px/);
+ assert.equal(normalizeProject({schema:'raon-player/1',media:[],cues:[],output:{fit:'stretch'}},'.').output.fit,'stretch');
+ assert.equal(normalizeProject({schema:'raon-player/1',media:[],cues:[],output:{fit:'weird'}},'.').output.fit,'contain');
+});

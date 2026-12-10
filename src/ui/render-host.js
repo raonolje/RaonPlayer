@@ -96,11 +96,12 @@ const methods={
  dispose:({uid})=>{const i=engine.active.findIndex(d=>ids.get(d)===uid);if(i>=0){engine.active[i].dispose();engine.active[i]=null;}},
  stats:()=>snapshot(),
  pixel:({x,y})=>{const p=new Uint8Array(4),gl=engine.pgm.gl;gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);return Array.from(p);},
- openOutput:async({id,source,display,fullscreen})=>{engine.assertGPU();
+ openOutput:async({id,source,display,fullscreen,fit})=>{engine.assertGPU();
   await poolReady;const entry=outputPool.find(p=>!p.id);if(!entry)throw new Error('독립 출력 창은 최대 10개입니다.');
-  entry.id=id;outputs.set(id,entry.w);entry.w.configureOutput({id,source});
+  entry.id=id;outputs.set(id,entry.w);entry.w.configureOutput({id,source,fit});
   try{await window.native.configureOutput(entry.pool,display,fullscreen,true,source==='multiview'?null:engine.canvas);}catch(e){entry.w.disableOutput();entry.id=null;outputs.delete(id);throw e;}return true;
  },
+ setOutputFit:({id,fit})=>{const w=outputs.get(id);if(!w)throw new Error('출력 창을 찾지 못했습니다.');w.setOutputFit(fit);return true;},
  closeOutput:async({id})=>{failedOutputs.delete(id);const p=outputPool.find(p=>p.id===id);if(p){p.w.disableOutput();p.id=null;outputs.delete(id);await window.native.configureOutput(p.pool,null,false,false);emit('outputClosed',id);}},
 
 };

@@ -56,7 +56,9 @@ function normalizeProject(input, baseDir) {
     return { opacity: finite(l.opacity,0,1,1), x:finite(l.x,-16384,16384,0), y:finite(l.y,-16384,16384,0), scale:finite(l.scale,0.05,4,1), fit:['contain','cover','stretch'].includes(l.fit)?l.fit:'contain', mute:l.mute!==false, enabled:l.enabled!==false };
   });
   // auto (default): canvas follows the on-air video's native size.
-  const output = { width:Math.round(finite(input.output?.width,64,MAX_CANVAS,1920)),height:Math.round(finite(input.output?.height,64,MAX_CANVAS,1080)),fps:input.output?.fps===30?30:60,auto:input.output?.auto!==false };
+  const output = { width:Math.round(finite(input.output?.width,64,MAX_CANVAS,1920)),height:Math.round(finite(input.output?.height,64,MAX_CANVAS,1080)),fps:input.output?.fps===30?30:60,auto:input.output?.auto!==false,
+    // How standalone outputs map the canvas onto their window/monitor (LED processor input).
+    fit:['contain','contain-topleft','stretch','cover'].includes(input.output?.fit)?input.output.fit:'contain' };
   const allowed=['pgm','pvw','layer0','layer1','layer2','layer3'];
   const views=Array.from({length:MAX_VIEWS},(_,i)=>allowed.includes(input.views?.[i])?input.views[i]:(i===0?'pgm':i===1?'pvw':`layer${(i-2)%4}`));
   return { schema:'raon-player/1',name:String(input.name||'새 공연').slice(0,100),media,cues,layers,output,views };
