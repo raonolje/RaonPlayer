@@ -1,7 +1,7 @@
 {
   "name": "raon-local-player",
   "productName": "Raon Local Player",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "description": "Offline multi-layer video cue player",
   "private": true,
   "type": "module",

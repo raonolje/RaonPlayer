@@ -246,7 +246,7 @@ if(singleInstance)app.whenReady().then(async()=>{
    // Keep 5.1 audio in compatible copies. libopus rejects 5.1(side), so
    // normalize multichannel layouts to standard 5.1 first.
    if(m.hasAudio&&m.audioChannels>2)args.push('-af','aformat=channel_layouts=5.1');
-   args.push(...(m.alpha?['-c:v','libvpx-vp9','-pix_fmt','yuva420p','-b:v','0','-crf','18','-auto-alt-ref','0','-row-mt','1','-cpu-used','4','-c:a','libopus']:['-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p','-preset','fast','-crf','18','-c:a','aac','-movflags','+faststart']),temp);
+   args.push(...(m.alpha?['-c:v','libvpx-vp9','-pix_fmt','yuva420p','-b:v','0','-crf','18','-auto-alt-ref','0','-row-mt','1','-cpu-used','4','-c:a','libopus','-b:a',m.audioChannels>2?'384k':'160k']:['-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p','-preset','fast','-crf','18','-c:a','aac','-b:a',m.audioChannels>2?'640k':'192k','-movflags','+faststart']),temp);
    try{await run(ffmpeg,args,30*60*1000,'transcode');await fsp.rename(temp,file);}catch(e){await fsp.rm(temp,{force:true});throw e;}
   }
   return {...await register(file),name:m.name+' · 호환본',sourceId:id};
