@@ -49,6 +49,8 @@ function normalizeProject(input, baseDir) {
       saturation: Math.round(finite(c.saturation,0,200,100)), brightness: Math.round(finite(c.brightness,0,200,100)),
       // v0.15.3: volume of the video's own sound (%), fade in at GO / fade out at the end (or the 페이드 아웃 button), seconds.
       volume: Math.round(finite(c.volume,0,200,100)),
+      // v0.15.5: level of all this cue's audio tracks (BGM / SFX), %, on top of each track's own volume.
+      trackVolume: Math.round(finite(c.trackVolume,0,200,100)),
       // v0.15.4: per-cue zoom (%) and position (px) on top of the layer's own position / size.
       zoom: Math.round(finite(c.zoom,10,400,100)), x: Math.round(finite(c.x,-16384,16384,0)), y: Math.round(finite(c.y,-16384,16384,0)),
       fadeIn: Math.round(finite(c.fadeIn,0,MAX_DISSOLVE,0)*100)/100, fadeOut: Math.round(finite(c.fadeOut,0,MAX_DISSOLVE,0)*100)/100,
@@ -84,7 +86,7 @@ function normalizeTracks(c, ids) {
     while (used.has(id)) id = (id + 'x').slice(-80);
     used.add(id);
     const kind = t.kind === 'sfx' ? 'sfx' : 'bgm';
-    return { id, mediaId:t.mediaId, kind, volume:finite(t.volume,0,1,1), loop:!!t.loop,
+    return { id, mediaId:t.mediaId, kind, volume:finite(t.volume,0,2,1), loop:!!t.loop,
       // offset: where playback starts inside the audio file (seconds).
       offset:finite(t.offset,0,86400,0),
       // start: with the cue / manual trigger / after a delay of video play time.

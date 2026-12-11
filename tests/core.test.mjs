@@ -58,7 +58,7 @@ test('audio tracks, colour and dissolve are validated; v0.12 BGM fields migrate 
  const [c1,c2]=p.cues;
  assert.equal(c1.mode,'full');assert.deepEqual([c1.saturation,c1.brightness,c1.blackBefore],[200,0,30]);
  assert.equal(c1.tracks.length,2,'missing media track dropped');
- assert.deepEqual(c1.tracks[0],{id:'b',mediaId:'a',kind:'bgm',volume:1,loop:true,offset:12.5,start:'cue',delay:0,carry:false,keepOnFade:false,channels:[0,1,4]});
+ assert.deepEqual(c1.tracks[0],{id:'b',mediaId:'a',kind:'bgm',volume:2,loop:true,offset:12.5,start:'cue',delay:0,carry:false,keepOnFade:false,channels:[0,1,4]});
  assert.notEqual(c1.tracks[1].id,'b','duplicate track id renamed');assert.equal(c1.tracks[1].start,'manual','SFX defaults to manual');assert.equal(c1.tracks[1].delay,0);
  assert.deepEqual(c2.tracks,[{id:'bgm',mediaId:'a',kind:'bgm',volume:.4,loop:true,offset:0,start:'cue',delay:0,carry:false,keepOnFade:false,channels:[]}]);
  assert.equal(c2.blackBefore,1.23);assert.equal(c2.bgmMediaId,undefined);
@@ -116,4 +116,8 @@ test('cue volume, fade in / fade out and keepOnFade are validated (v0.15.3)',()=
 test('per-cue zoom and position are validated (v0.15.4)',()=>{
  const p=normalizeProject({schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'}],cues:[{id:'c',mediaId:'v',zoom:999,x:12.6,y:-99999},{id:'d',mediaId:'v'}]},'.');
  assert.deepEqual([p.cues[0].zoom,p.cues[0].x,p.cues[0].y],[400,13,-16384]);assert.deepEqual([p.cues[1].zoom,p.cues[1].x,p.cues[1].y],[100,0,0]);
+});
+test('cue BGM volume and track volume up to 200 % (v0.15.5)',()=>{
+ const p=normalizeProject({schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'},{id:'a',path:'b.wav',kind:'audio'}],cues:[{id:'c',mediaId:'v',trackVolume:250,tracks:[{id:'t',mediaId:'a',volume:3}]},{id:'d',mediaId:'v',tracks:[{id:'u',mediaId:'a',volume:1.5}]}]},'.');
+ assert.deepEqual([p.cues[0].trackVolume,p.cues[0].tracks[0].volume,p.cues[1].trackVolume,p.cues[1].tracks[0].volume],[200,2,100,1.5]);
 });

@@ -6,7 +6,7 @@ const sources=[['pgm','PGM'],['pvw','PVW'],['layer0','레이어 01'],['layer1','
 const fmt=(value=0)=>{const n=Math.max(0,Number(value)||0);return `${String(Math.floor(n/60)).padStart(2,'0')}:${(n%60).toFixed(3).padStart(6,'0')}`;};
 const sourceLabel=key=>sources.find(([s])=>s===key)?.[1]||'10뷰 격자';
 const uuid=()=>crypto.randomUUID();
-const EXTRA_FIELDS=['cueSaturation','cueBrightness','saturationNum','brightnessNum','cueBlackBefore','cueVolume','volumeNum','cueFadeIn','cueFadeOut','cueZoom','zoomNum','cueX','cueY','resetTransform'];
+const EXTRA_FIELDS=['cueSaturation','cueBrightness','saturationNum','brightnessNum','cueBlackBefore','cueVolume','volumeNum','cueTrackVolume','trackVolumeNum','cueFadeIn','cueFadeOut','cueZoom','zoomNum','cueX','cueY','resetTransform'];
 const CHANNELS=['L','R','C','LFE','SL','SR'];
 const MODE_LABEL={once:'한 번',full:'전체 반복',loop:'구간 반복',pingpong:'핑퐁 ↔'};
 const START_LABEL={cue:'큐와 함께',manual:'수동',delay:'지연'};
@@ -114,7 +114,7 @@ async function init(){
    const missing=mediaById(c.mediaId)?.missing,ready=engine.prepared?.cue.id===c.id;
    const label=missing?'MISSING':onAir&&!(next&&ready)?'ON AIR':ready?'NEXT · READY':next?'NEXT':c.mode==='pingpong'&&!c.playbackMediaId?'FILE':'STANDBY';
    const colored=(c.saturation??100)!==100||(c.brightness??100)!==100,tracks=c.tracks?.length||0;
-   const modeLabel=(c.blackBefore>0?`■${c.blackBefore}s → `:'')+(c.fadeIn>0?`◑${c.fadeIn}s `:'')+(MODE_LABEL[c.mode]||c.mode)+(c.fadeOut>0?` ◐${c.fadeOut}s`:'')+(tracks?` · ♪${tracks}`:'')+(colored?' · 색':'')+((c.volume??100)!==100?` · 🔊${c.volume}%`:'')+((c.zoom??100)!==100||c.x||c.y?` · ⤢${c.zoom??100}%`:'');
+   const modeLabel=(c.blackBefore>0?`■${c.blackBefore}s → `:'')+(c.fadeIn>0?`◑${c.fadeIn}s `:'')+(MODE_LABEL[c.mode]||c.mode)+(c.fadeOut>0?` ◐${c.fadeOut}s`:'')+(tracks?` · ♪${tracks}${(c.trackVolume??100)!==100?` ${c.trackVolume}%`:''}`:'')+(colored?' · 색':'')+((c.volume??100)!==100?` · 🔊${c.volume}%`:'')+((c.zoom??100)!==100||c.x||c.y?` · ⤢${c.zoom??100}%`:'');
    const range=c.mode==='full'?'전체':`${fmt(c.in)} → ${fmt(c.out)}`;
    const values=[String(i+1).padStart(2,'0'),c.name,c.note||'','L'+(c.layer+1),range,(c.auto?'⤵ ':'')+modeLabel,label];
    values.forEach((v,index)=>{const td=row.children[index];if(td.textContent!==v)td.textContent=v;if(index===2&&td.title!==v)td.title=v;if(index===6){const cls=label==='NEXT · READY'?'ready':label==='MISSING'?'error':label==='ON AIR'?'onair-label':'';if(td.className!==cls)td.className=cls;}});
@@ -129,17 +129,18 @@ async function init(){
   $('prepareLoop').disabled=!c||blocked||c.mode!=='pingpong'||!!c.playbackMediaId||!environment.ffmpeg;$('prepareLoop').hidden=!c||c.mode!=='pingpong';
   for(const id of ['duplicateCue','moveTop','moveUp','moveDown','moveBottom','moveTo','deleteCue'])$(id).disabled=!c||blocked;
   renderNext();renderMarks();
-  if(!c){$('cueBlackBefore').value='';$('cueFadeIn').value='';$('cueFadeOut').value='';showVolume(100);showTransform({});$('cueNote').value='';$('trackCount').textContent='0';showColor(100,100);return;}
+  if(!c){$('cueBlackBefore').value='';$('cueFadeIn').value='';$('cueFadeOut').value='';showVolume(100);showTrackVolume(100);showTransform({});$('cueNote').value='';$('trackCount').textContent='0';showColor(100,100);return;}
   $('cueName').value=c.name;$('cueLayer').value=String(c.layer);$('cueIn').value=c.in;$('cueOut').value=c.out;$('cueMode').value=c.mode;$('cueAuto').checked=c.auto;$('cueNote').value=c.note||'';
   // Arrow keys in IN/OUT step one frame of the clip.
   {const fps=mediaById(c.mediaId)?.fps||0,step=fps>0?String(Math.round(1e6/fps)/1e6):'0.001';$('cueIn').step=step;$('cueOut').step=step;$('frameHint').textContent=fps>0?`${Math.round(fps*1000)/1000}fps · ↑↓ 1프레임`:'';}
   for(const id of ['cueIn','cueOut'])$(id).disabled=c.mode==='full'||blocked;
-  $('cueBlackBefore').value=c.blackBefore||0;$('cueFadeIn').value=c.fadeIn||0;$('cueFadeOut').value=c.fadeOut||0;showVolume(c.volume??100);showTransform(c);$('trackCount').textContent=String(c.tracks?.length||0);showColor(c.saturation??100,c.brightness??100);
+  $('cueBlackBefore').value=c.blackBefore||0;$('cueFadeIn').value=c.fadeIn||0;$('cueFadeOut').value=c.fadeOut||0;showVolume(c.volume??100);showTrackVolume(c.trackVolume??100);showTransform(c);$('trackCount').textContent=String(c.tracks?.length||0);showColor(c.saturation??100,c.brightness??100);
   $('selectedName').textContent=c.name;$('cacheState').textContent=c.mode==='pingpong'?(c.playbackMediaId?'핑퐁 파일 준비됨 · 영상 전용 (오디오는 트랙으로)':'핑퐁 파일을 먼저 생성하세요'):c.mode==='full'?'영상 처음부터 끝까지 반복합니다':c.mode==='loop'?'IN→OUT 구간을 반복합니다':'구간 편집은 다음 GO에 반영됩니다';
   if($('tracksDialog').open)renderTrackRows();
  }
  function showTransform(c){const z=c.zoom??100;$('cueZoom').value=z;for(const [id,v] of [['zoomNum',z],['cueX',c.x||0],['cueY',c.y||0]])if(document.activeElement!==$(id))$(id).value=v;}
- function showVolume(v){$('cueVolume').value=v;if(document.activeElement!==$('volumeNum'))$('volumeNum').value=v;}
+ function showTrackVolume(v){$('cueTrackVolume').value=v;if(document.activeElement!==$('trackVolumeNum'))$('trackVolumeNum').value=v;}
+function showVolume(v){$('cueVolume').value=v;if(document.activeElement!==$('volumeNum'))$('volumeNum').value=v;}
  function showColor(s,b){$('cueSaturation').value=s;$('cueBrightness').value=b;for(const [id,v] of [['saturationNum',s],['brightnessNum',b]])if(document.activeElement!==$(id))$(id).value=v;}
  // Scroll only the cue list itself to show the NEXT row (scrollIntoView moved the whole screen too).
  function scrollQueueTo(row){const box=$('queueScroll'),head=box.querySelector('thead')?.offsetHeight||0,r=row.getBoundingClientRect(),b=box.getBoundingClientRect();
@@ -416,6 +417,10 @@ async function init(){
   $('cueVolume').oninput=()=>setVolume($('cueVolume').value);
   $('volumeNum').oninput=()=>{if($('volumeNum').value!==''&&Number.isFinite(Number($('volumeNum').value)))setVolume($('volumeNum').value);};$('volumeNum').onchange=()=>{setVolume($('volumeNum').value===''?100:$('volumeNum').value);$('volumeNum').value=selected()?.volume??100;};
   $('volumeNum').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('volumeNum').blur();}else if(e.key==='Escape'){e.preventDefault();$('volumeNum').value=selected()?.volume??100;$('volumeNum').blur();}};}
+ {const setTV=v=>{const c=selected();if(!c||editBlocked()){inspector();return;}c.trackVolume=Math.max(0,Math.min(200,Math.round(Number(v)||0)));showTrackVolume(c.trackVolume);mark();renderQueue();};
+  $('cueTrackVolume').oninput=()=>setTV($('cueTrackVolume').value);
+  $('trackVolumeNum').oninput=()=>{if($('trackVolumeNum').value!==''&&Number.isFinite(Number($('trackVolumeNum').value)))setTV($('trackVolumeNum').value);};$('trackVolumeNum').onchange=()=>{setTV($('trackVolumeNum').value===''?100:$('trackVolumeNum').value);$('trackVolumeNum').value=selected()?.trackVolume??100;};
+  $('trackVolumeNum').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('trackVolumeNum').blur();}else if(e.key==='Escape'){e.preventDefault();$('trackVolumeNum').value=selected()?.trackVolume??100;$('trackVolumeNum').blur();}};}
  // 큐별 확대·위치 (v0.15.4): PVW while editing, live on air too.
  {const setT=(key,v,min,max)=>{const c=selected();if(!c||editBlocked()){inspector();return;}c[key]=Math.max(min,Math.min(max,Math.round(Number(v)||0)));showTransform(c);mark();renderQueue();};
   $('cueZoom').oninput=()=>setT('zoom',$('cueZoom').value,10,400);
@@ -437,7 +442,7 @@ async function init(){
    const row=document.createElement('div');row.className='track-row';
    const kind=select([['bgm','BGM'],['sfx','효과음']],t.kind);kind.onchange=()=>{t.kind=kind.value;commitTracks();};
    const file=select(audio.map(m=>[m.id,(m.missing?'⚠ ':'')+m.name+(m.duration?` · ${fmt(m.duration)}`:'')]),t.mediaId);file.onchange=()=>{t.mediaId=file.value;commitTracks();};
-   const volume=number(0,100,1,Math.round((t.volume??1)*100));volume.onchange=()=>{t.volume=Math.min(100,Math.max(0,Number(volume.value)||0))/100;commitTracks();};
+   const volume=number(0,200,1,Math.round((t.volume??1)*100));volume.title='이 트랙 볼륨 0–200% (큐의 BGM 볼륨에 곱해짐)';volume.onchange=()=>{t.volume=Math.min(200,Math.max(0,Math.round(Number(volume.value)||0)))/100;volume.value=Math.round(t.volume*100);commitTracks();};
    const offset=number(0,86400,.1,t.offset||0);offset.onchange=()=>{t.offset=Math.max(0,Number(offset.value)||0);commitTracks();};
    const start=select([['cue','큐와 함께 (처음부터)'],['manual','수동 (버튼·숫자키)'],['delay','지연 (영상 재생 후 N초)']],t.start);start.onchange=()=>{t.start=start.value;commitTracks(true);};
    const delay=number(0,86400,.1,t.delay||0);delay.disabled=t.start!=='delay';delay.onchange=()=>{t.delay=Math.max(0,Number(delay.value)||0);commitTracks();};
@@ -584,18 +589,20 @@ async function init(){
  // ---- digital mixer (v0.14.1): per-channel strip = meter + fader + dB box + mute, master strip; saved on this PC ----
  // Faders never jump on a click: drag moves relative to where it was grabbed, wheel ±0.5 dB, ↑↓ ±0.5 / PgUp·PgDn ±3,
  // double-click = 0 dB, the dB box takes a typed value. The panel keeps a fixed height so nothing below moves.
- const FADER_MIN=-40,FADER_MAX=6;
+ const FADER_MIN=-40,FADER_MAX=36;
  const meterPct=db=>Math.max(0,Math.min(100,(db+60)/60*100));
- const TAPER=[[-40,0],[-30,.14],[-20,.32],[-10,.55],[-5,.67],[0,.8],[6,1]];
+ // v0.15.5: up to +36 dB (quiet sources into a mixer); 0 dB stays a little above the middle.
+ const TAPER=[[-40,0],[-30,.1],[-20,.22],[-10,.38],[-5,.47],[0,.56],[6,.66],[12,.75],[24,.88],[36,1]];
  const posOf=db=>{db=Math.max(FADER_MIN,Math.min(FADER_MAX,db));for(let i=1;i<TAPER.length;i++){const [d1,p1]=TAPER[i],[d0,p0]=TAPER[i-1];if(db<=d1)return p0+(p1-p0)*(db-d0)/(d1-d0);}return 1;};
  const dbOf=p=>{p=Math.max(0,Math.min(1,p));for(let i=1;i<TAPER.length;i++){const [d1,p1]=TAPER[i],[d0,p0]=TAPER[i-1];if(p<=p1)return d0+(d1-d0)*(p-p0)/(p1-p0);}return FADER_MAX;};
  const clampDb=v=>Math.max(FADER_MIN,Math.min(FADER_MAX,Math.round(v*10)/10));
  const faders=(()=>{try{const v=JSON.parse(localStorage.getItem('raon.faders')||'null');if(v&&Array.isArray(v.gains)&&v.gains.length===6)return {gains:v.gains.map(n=>clampDb(Number(n)||0)),mutes:(v.mutes||[]).slice(0,6).map(Boolean).concat(Array(6).fill(false)).slice(0,6),master:clampDb(Number(v.master)||0),masterMute:!!v.masterMute};}catch{}return {gains:[0,0,0,0,0,0],mutes:[false,false,false,false,false,false],master:0,masterMute:false};})();
- const dbText=v=>v<=FADER_MIN?'-∞':(v>0?'+':'')+v.toFixed(1);
+ // Whole numbers of 10 dB and more without the decimal so "+24" fits the narrow box.
+ const dbText=v=>v<=FADER_MIN?'-∞':(v>0?'+':'')+(Math.abs(v)>=10&&Number.isInteger(v)?String(v):v.toFixed(1));
  const parseDb=text=>{const t=String(text).trim().replace(/dB$/i,'').trim();if(!t||/^(-?∞|-?inf|off|끔)$/i.test(t))return FADER_MIN;const n=Number(t.replace(',','.'));return Number.isFinite(n)?clampDb(n):null;};
  let faderTimer=null;const pushFaders=()=>{localStorage.setItem('raon.faders',JSON.stringify(faders));clearTimeout(faderTimer);faderTimer=setTimeout(()=>engine.command('channelLevels',faders).catch(error),15);renderFaderUI();};
  const strips=[];
- {const scale=document.createElement('div');scale.className='mixer-scale';scale.setAttribute('aria-hidden','true');for(const d of [6,0,-10,-20,-30,-40]){const s=document.createElement('span');s.textContent=d===-40?'-∞':(d>0?'+':'')+d;s.style.bottom=posOf(d)*100+'%';if(d===0)s.className='zero';scale.append(s);}$('meterBars').append(scale);}
+ {const scale=document.createElement('div');scale.className='mixer-scale';scale.setAttribute('aria-hidden','true');for(const d of [36,24,12,0,-10,-20,-30,-40]){const s=document.createElement('span');s.textContent=d===-40?'-∞':(d>0?'+':'')+d;s.style.bottom=posOf(d)*100+'%';if(d===0)s.className='zero';scale.append(s);}$('meterBars').append(scale);}
  function makeStrip(name,title,get,set,getMute,setMute,master){
   const strip=document.createElement('div');strip.className='strip'+(master?' master':'');
   const label=document.createElement('span');label.className='strip-name';label.textContent=name;label.title=title;

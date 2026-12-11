@@ -82,7 +82,7 @@ export class Deck {
   if(!t.src)return;t.src.disconnect();t.router?.disconnect();t.router=null;
   if(t.spec.channels?.length){t.router=channelRouter(loopAudio(),t.spec.channels);t.src.connect(t.router.input);t.router.output.connect(t.gain);}else t.src.connect(t.gain);
  }
- applyTrack(t,rewire){if(!t.el)return;t.el.loop=!!t.spec.loop;if(this.fadeStart==null)t.gain.gain.value=(t.spec.volume??1)*this.trackFactor(t);if(rewire)this.wireTrack(t);}
+ applyTrack(t,rewire){if(!t.el)return;t.el.loop=!!t.spec.loop;if(this.fadeStart==null)t.gain.gain.value=this.trackLevel(t)*this.trackFactor(t);if(rewire)this.wireTrack(t);}
  // ---- v0.15.3 cue fades ----
  // inF: fade in after GO (play time, so HOLD pauses it). outF: fade out at the
  // end of a "once" cue, or after the 페이드 아웃 button (any cue, also loops).
@@ -98,6 +98,8 @@ export class Deck {
  get cueTransform(){const c=this.cue;return {x:Number(c.x)||0,y:Number(c.y)||0,zoom:Math.max(.1,Math.min(4,(Number(c.zoom)||100)/100))};}
  get edgeFade(){const {inF,outF}=this.fadeParts();return inF*outF;}
  // A carried BGM is already playing: no fade in. keepOnFade tracks ignore the fade out.
+ // v0.15.5: track volume (0–200 %) × the cue's BGM volume (0–200 %).
+ trackLevel(t){const tv=Number(t.spec.volume??1),cv=Number(this.cue.trackVolume??100);return Math.max(0,Math.min(2,Number.isFinite(tv)?tv:1))*Math.max(0,Math.min(2,Number.isFinite(cv)?cv/100:1));}
  trackFactor(t){const {inF,outF}=this.fadeParts();return (t.carried?1:inF)*(t.spec.keepOnFade?1:outF);}
  get videoLevel(){return this.muted?0:this.edgeFade*Math.max(0,Math.min(2,(this.cue.volume??100)/100));}
  startManualFade(seconds){if(this.fadedOut||this.manualFadeAt!=null)return;this.manualFadeAt=performance.now();this.manualFadeMs=Math.max(50,seconds*1000);}
@@ -107,7 +109,7 @@ export class Deck {
   if(this.disposed)return;const {outF}=this.fadeParts(),c=loopAudio(),now=c.currentTime;
   const drive=(param,v,tau=.03)=>{if(!param||param.__raonTarget===v)return;param.__raonTarget=v;param.cancelScheduledValues(now);param.setTargetAtTime(v,now,tau);};
   const v=this.videoLevel;drive(this.gain?.gain,v);drive(this.loopGain?.gain,v);
-  for(const t of this.tracks.values())if(t.gain)drive(t.gain.gain,(t.spec.volume??1)*this.trackFactor(t),.06);
+  for(const t of this.tracks.values())if(t.gain)drive(t.gain.gain,this.trackLevel(t)*this.trackFactor(t),.06);
   if(outF<=0&&!this.fadedOut&&(this.manualFadeAt!=null||this.ended||this.cue.mode==='once')){
    this.fadedOut=true;if(this.playing)this.pause(true);
    for(const t of this.tracks.values())if(!t.spec.keepOnFade&&t.el&&!t.el.paused){t.el.pause();t.started=false;}
@@ -142,7 +144,7 @@ export class Deck {
     if(!o)continue;
     if(o.el.paused||o.el.ended){t.fired=true;moved.push({d,o,t,swapped:false});break;}
     const oc=!!o.carried;swapTrackAudio(t,this,o,d);t.fired=true;o.fired=false;t.carried=true;o.carried=false;
-    t.gain.gain.__raonTarget=undefined;rampTo(t.gain.gain,t.spec.volume??1,.4);moved.push({d,o,t,swapped:true,oc});break;
+    t.gain.gain.__raonTarget=undefined;rampTo(t.gain.gain,this.trackLevel(t),.4);moved.push({d,o,t,swapped:true,oc});break;
    }
   }
   return moved;
@@ -151,7 +153,7 @@ export class Deck {
  returnTracks(moved){
   for(const {d,o,t,swapped,oc} of moved.reverse()){
    t.fired=false;if(!swapped||d.disposed||this.disposed)continue;
-   swapTrackAudio(t,this,o,d);o.fired=true;t.carried=false;o.carried=oc;if(o.gain)o.gain.gain.__raonTarget=undefined;if(o.gain)o.gain.gain.value=o.spec.volume??1;if(t.el&&!t.el.paused)t.el.pause();
+   swapTrackAudio(t,this,o,d);o.fired=true;t.carried=false;o.carried=oc;if(o.gain)o.gain.gain.__raonTarget=undefined;if(o.gain)o.gain.gain.value=d.trackLevel(o);if(t.el&&!t.el.paused)t.el.pause();
   }
  }
  disposeTrack(t){const a=t.el;t.router?.disconnect();t.src?.disconnect();t.gain?.disconnect();t.el=null;if(a){a.pause();a.removeAttribute('src');a.load();}}
@@ -159,7 +161,7 @@ export class Deck {
  // Live edits from the operator apply without re-preparing: name, auto,
  // dissolve, colour and audio tracks (new files load in the background).
  updateCue(c){
-  if(!c||c.id!==this.cue.id)return;for(const k of ['name','auto','blackBefore','saturation','brightness','volume','fadeIn','fadeOut','zoom','x','y'])this.cue[k]=c[k];
+  if(!c||c.id!==this.cue.id)return;for(const k of ['name','auto','blackBefore','saturation','brightness','volume','trackVolume','fadeIn','fadeOut','zoom','x','y'])this.cue[k]=c[k];
   this.cue.tracks=(c.tracks||[]).map(t=>({...t}));this.syncTracks(this.cue.tracks).catch(e=>this.onTrackError?.(e));
  }
  get fade(){return (this.fadeStart==null?1:Math.max(0,1-(performance.now()-this.fadeStart)/this.fadeDuration))*this.edgeFade;}

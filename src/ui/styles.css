@@ -12,7 +12,7 @@
 .cue-fields.cue-extra{margin-top:7px}
 
 /* v0.13 오디오 트랙 · 색 조절 · 송출 중 트랙 */
-.cue-fields.cue-extra{grid-template-columns:auto 1fr 1fr auto 1.1fr}
+.cue-fields.cue-extra{grid-template-columns:auto 1fr 1fr auto 1fr 1fr}
 .cue-extra label output{color:var(--cyan);font-weight:600;margin-left:4px}
 .cue-extra input[type=range]{width:100%}
 .track-panel{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}

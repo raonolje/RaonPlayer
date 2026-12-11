@@ -63,7 +63,7 @@ try{
  const gains=()=>page.evaluate(()=>window.playerDiagnostics.faders().gains);const p0=await panel();
  const capAt=i=>page.evaluate(i=>{const b=document.querySelectorAll('.fader-cap')[i].getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};},i);
  let cp=await capAt(0);await page.mouse.move(cp.x,cp.y);await page.mouse.down();await page.mouse.move(cp.x,cp.y+30,{steps:4});await page.mouse.up();
- ok('fader drag',(await gains())[0]===-9,String((await gains())[0]));
+ ok('fader drag',(await gains())[0]===-13,String((await gains())[0]));
  const tr=await page.evaluate(()=>{const b=document.querySelectorAll('.fader-track')[1].getBoundingClientRect();return {x:b.x+b.width/2,y:b.bottom-4};});await page.mouse.click(tr.x,tr.y);ok('click does not jump',(await gains())[1]===0);
  cp=await capAt(2);await page.mouse.move(cp.x,cp.y);await page.mouse.wheel(0,-100);await page.mouse.wheel(0,-100);await new Promise(r=>setTimeout(r,150));ok('fader wheel',(await gains())[2]===1,String((await gains())[2]));
  await page.fill('.strip:nth-child(5) .strip-db','-12.5');await page.keyboard.press('Enter');ok('typed dB',(await gains())[3]===-12.5);

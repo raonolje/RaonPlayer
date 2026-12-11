@@ -47,9 +47,9 @@ function applyLevels(now=false){
  faders.forEach((g,i)=>{const v=levels.mutes[i]?0:dbToGain(levels.gains[i]);if(now)g.gain.value=v;else g.gain.setTargetAtTime(v,t,.02);});
  const m=levels.masterMute?0:dbToGain(levels.master);if(now)master.gain.value=m;else master.gain.setTargetAtTime(m,t,.02);
 }
-// gains / master in dB (≤ -40 = off, max +6), mutes as booleans. Missing fields keep their value.
+// gains / master in dB (≤ -40 = off, max +36), mutes as booleans. Missing fields keep their value.
 export function setChannelLevels(next={}){
- const db=v=>Math.max(FADER_MIN,Math.min(6,Number(v)||0));
+ const db=v=>Math.max(FADER_MIN,Math.min(36,Number(v)||0));
  if(Array.isArray(next.gains))next.gains.slice(0,6).forEach((v,i)=>{levels.gains[i]=db(v);});
  if(Array.isArray(next.mutes))next.mutes.slice(0,6).forEach((v,i)=>{levels.mutes[i]=!!v;});
  if(next.master!==undefined)levels.master=db(next.master);if(next.masterMute!==undefined)levels.masterMute=!!next.masterMute;
