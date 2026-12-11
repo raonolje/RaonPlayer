@@ -15,10 +15,13 @@
  </header>
  <main class="workspace">
   <aside class="library">
+   <div class="library-top">
    <div class="section-head"><h2>미디어</h2><button id="importMedia" class="accent small">＋ 불러오기</button></div>
    <input id="mediaSearch" type="search" placeholder="이름으로 찾기" aria-label="미디어 찾기">
    <p class="hint">파일을 이곳에 놓거나, 미디어를 큐 목록으로 끌어다 놓으세요</p>
    <button id="transcodeAll" class="small transcode-all" disabled title="H.265·ProRes 등 플레이어가 바로 틀 수 없을 수 있는 영상을 모두 H.264(알파는 VP9)로 변환하고, 그 영상을 쓰던 큐를 호환본으로 바꿉니다.">호환 변환 일괄</button>
+   <div class="media-batch"><label class="check" title="보이는 영상·이미지를 모두 선택/해제"><input id="mediaSelectAll" type="checkbox"> 전체 선택</label><button id="addSelectedCues" class="small" disabled title="체크한 영상·이미지를 목록 순서대로 큐 맨 끝에 추가">선택 큐 추가</button><button id="addAllCues" class="small" title="아직 큐에 없는 영상·이미지를 목록 순서대로 큐 맨 끝에 모두 추가 (호환본이 있으면 호환본으로)">전체 큐 추가</button></div>
+   </div>
    <div id="mediaList" class="media-list"></div>
    <div class="library-bottom"><span id="mediaCount">0개 파일</span><span id="toolsStatus">도구 확인 중</span></div>
   </aside>
@@ -51,6 +54,7 @@
     <button id="hold" title="일시정지 / 재개 (P)">Ⅱ 일시정지</button>
     <button id="resume" hidden>▶ 재개</button>
     <span class="transport-gap"></span>
+    <button id="fadeOutBtn" title="송출 중인 영상을 큐의 페이드 아웃 시간(없으면 2초) 동안 블랙으로 사라지게 하고 멈춥니다. '페이드 아웃 후에도 계속' BGM은 계속 흐름 (F)">◐ 페이드 아웃</button>
     <button id="black" class="danger" title="두 번 눌러야 BLACK (B 두 번)">BLACK</button>
     <button id="lock" title="출력 잠금: GO·BLACK·레이어 조작과 큐 편집을 막습니다 (L)">출력 잠금 꺼짐</button>
    </div>
@@ -72,7 +76,7 @@
     <h2>공연 큐 <span id="cueCount">0</span></h2>
     <div class="edit-only">
      <button id="pingpongAll" class="small accent" title="핑퐁 파일이 없는 핑퐁 큐를 모두 차례로 생성합니다. 이미 만든 파일은 건너뜁니다." disabled>핑퐁 일괄 생성</button>
-     <button id="duplicateCue" class="small">큐 복제</button><button id="moveUp" class="small" title="위로 (끌어서 옮길 수도 있습니다)">↑</button><button id="moveDown" class="small" title="아래로">↓</button><button id="deleteCue" class="small">삭제</button>
+     <button id="duplicateCue" class="small">큐 복제</button><button id="moveTop" class="small" title="맨 위로">⤒</button><button id="moveUp" class="small" title="위로 (끌어서 옮길 수도 있습니다)">↑</button><button id="moveDown" class="small" title="아래로">↓</button><button id="moveBottom" class="small" title="맨 아래로">⤓</button><input id="moveTo" class="num-box move-to" type="number" min="1" step="1" placeholder="#" disabled title="번호를 넣고 Enter: 선택한 큐를 그 번호 자리로 옮깁니다" aria-label="큐 번호로 이동"><button id="deleteCue" class="small">삭제</button>
     </div>
    </div>
    <div class="queue-scroll" id="queueScroll">
@@ -97,7 +101,10 @@
      <div class="color-field"><span>채도 <input id="saturationNum" class="num-box" type="number" min="0" max="200" step="1" value="100" disabled aria-label="채도 숫자 입력 (%)" title="0–200 · Enter">%</span><input id="cueSaturation" type="range" min="0" max="200" step="1" value="100" disabled aria-label="채도"></div>
      <div class="color-field"><span>명도 <input id="brightnessNum" class="num-box" type="number" min="0" max="200" step="1" value="100" disabled aria-label="명도 숫자 입력 (%)" title="0–200 · Enter">%</span><input id="cueBrightness" type="range" min="0" max="200" step="1" value="100" disabled aria-label="명도"></div>
      <button id="resetColor" class="small" disabled title="채도·명도를 100%로">색 초기화</button>
-     <label title="이 큐를 GO하면 같은 레이어의 현재 영상을 지정 시간 동안 블랙으로 디졸브한 뒤 이 큐를 시작합니다. 0 = 바로 전환">시작 전 블랙 디졸브 · 초<input id="cueBlackBefore" type="number" min="0" max="30" step="0.1" disabled></label>
+     <div class="color-field"><span>볼륨 <input id="volumeNum" class="num-box" type="number" min="0" max="200" step="1" value="100" disabled aria-label="영상 소리 볼륨 숫자 입력 (%)" title="이 큐 영상 자체 소리의 볼륨 0–200% · Enter (BGM 트랙 볼륨은 ♪ 오디오 트랙에서)">%</span><input id="cueVolume" type="range" min="0" max="200" step="1" value="100" disabled aria-label="영상 소리 볼륨"></div>
+     <label title="GO하면 블랙에서 서서히 밝아지며 시작합니다(영상 소리·BGM도 함께 커짐, 앞 큐에서 이어진 BGM은 그대로). 0 = 바로">페이드 인 · 초<input id="cueFadeIn" type="number" min="0" max="30" step="0.1" disabled></label>
+     <label title="한 번 재생: 영상 끝에서 블랙으로 사라지고 멈춥니다. 반복 영상: '페이드 아웃' 버튼(F)을 누르면 이 시간 동안 사라지고 멈춥니다(0이면 버튼은 2초). BGM 트랙에 '페이드 아웃 후에도 계속'을 켜면 암전 중에도 BGM이 흐릅니다">페이드 아웃 · 초<input id="cueFadeOut" type="number" min="0" max="30" step="0.1" disabled></label>
+     <label title="이 큐를 GO하면 같은 레이어의 현재 영상을 지정 시간 동안 블랙으로 디졸브한 뒤 바로 이 큐로 바꿉니다. 0 = 바로 전환">전환 디졸브 · 초<input id="cueBlackBefore" type="number" min="0" max="30" step="0.1" disabled></label>
     </div>
    </div>
    <div id="trackPanel" class="track-panel"></div>
@@ -172,6 +179,7 @@
   <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>NEXT 큐 고르기 (이전 / 다음)</td></tr>
   <tr><td><kbd>P</kbd></td><td>일시정지 / 재개</td></tr>
   <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>PAN 창이 열려 있으면: 누르는 동안 좌우 이동 (<kbd>Shift</kbd> 3배) · 없으면: PGM 타임라인 10초 전 / 뒤 (공연 모드·출력 잠금 중에는 꺼짐)</td></tr>
+  <tr><td><kbd>F</kbd></td><td>페이드 아웃 (블랙으로 사라지고 멈춤, 표시한 BGM은 계속)</td></tr>
   <tr><td><kbd>B</kbd> <kbd>B</kbd></td><td>BLACK (2초 안에 두 번) · <kbd>Esc</kbd> 취소</td></tr>
   <tr><td><kbd>L</kbd></td><td>출력 잠금 켜기 / 끄기</td></tr>
   <tr><td><kbd>F2</kbd></td><td>공연 모드 켜기 / 끄기</td></tr>

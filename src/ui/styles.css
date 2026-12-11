@@ -280,3 +280,15 @@ kbd{display:inline-block;border:1px solid #3b5c71;border-bottom-width:2px;border
 .pan-view small{color:#5f7a90}
 .layer-tag{margin-left:6px;padding:1px 5px;border-radius:3px;background:#5a3d0a;color:#f5c542;font-size:9px;font-weight:600;vertical-align:middle}
 .pan-controls label.pan-smooth{display:flex;flex-direction:row;align-items:center;gap:4px;margin:0}
+
+/* v0.15.3 media panel: header pinned, batch add; cue move to number */
+.library{padding-top:0}
+.library-top{position:sticky;top:0;z-index:5;background:#0a1928;margin:0 -14px;padding:18px 14px 8px;border-bottom:1px solid var(--line)}
+.media-batch{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
+.media-batch .check{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);margin-right:auto}
+.media-batch button{padding:3px 8px;font-size:11px}
+.media-item{position:relative}
+.media-item .media-pick{position:absolute;top:8px;right:8px;margin:0;width:15px;height:15px;accent-color:var(--cyan);cursor:pointer}
+.media-item>strong{padding-right:22px;display:block}
+.media-item.picked{border-color:var(--cyan);background:#0f2c3d}
+.move-to{width:46px;padding:3px 5px}

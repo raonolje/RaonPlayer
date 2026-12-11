@@ -6,7 +6,7 @@ const sources=[['pgm','PGM'],['pvw','PVW'],['layer0','레이어 01'],['layer1','
 const fmt=(value=0)=>{const n=Math.max(0,Number(value)||0);return `${String(Math.floor(n/60)).padStart(2,'0')}:${(n%60).toFixed(3).padStart(6,'0')}`;};
 const sourceLabel=key=>sources.find(([s])=>s===key)?.[1]||'10뷰 격자';
 const uuid=()=>crypto.randomUUID();
-const EXTRA_FIELDS=['cueSaturation','cueBrightness','saturationNum','brightnessNum','cueBlackBefore'];
+const EXTRA_FIELDS=['cueSaturation','cueBrightness','saturationNum','brightnessNum','cueBlackBefore','cueVolume','volumeNum','cueFadeIn','cueFadeOut'];
 const CHANNELS=['L','R','C','LFE','SL','SR'];
 const MODE_LABEL={once:'한 번',full:'전체 반복',loop:'구간 반복',pingpong:'핑퐁 ↔'};
 const START_LABEL={cue:'큐와 함께',manual:'수동',delay:'지연'};
@@ -60,11 +60,27 @@ async function init(){
  engine.onState=()=>{renderQueue();renderLayers();{const p=engine.prepared?.cue;if(p&&!ramHeld.has(p.id))ramHold(state.cues.find(c=>c.id===p.id)||p);ramSweep();}if(followingAuto&&engine.prepared){selectedId=engine.prepared.cue.id;inspector();$('previewTitle').textContent=engine.prepared.cue.name;$('readyState').textContent='READY';$('readyState').className='status ready';$('go').disabled=locked;}};
  engine.onAuto=cue=>{followingAuto=true;lastGoId=cue.id;holding=false;renderHold();const index=state.cues.findIndex(c=>c.id===cue.id);selectedId=state.cues[index+1]?.id||cue.id;renderQueue();renderLayers();inspector();if(state.layers[cue.layer]?.pgm!==false)$('programTitle').textContent=cue.name;$('programState').textContent='ON AIR';$('readyState').textContent=state.cues[index+1]?'PREPARING':'END OF CUES';};
  engine.onEnd=deck=>{if(!deck.cue.auto||locked)return;pendingAuto=deck;void pumpAuto();};
+ // ---- v0.15.3 several media → cues at once ----
+ const mediaPicked=new Set();
+ const pictureMedia=()=>{const query=mediaFilter.trim().toLowerCase();return state.media.filter(m=>!m.cache&&!m.name.startsWith('↔ ')&&m.kind!=='audio'&&!m.missing&&(!query||m.name.toLowerCase().includes(query)));};
+ function renderMediaBatch(){
+  for(const id of [...mediaPicked])if(!state.media.some(m=>m.id===id&&!m.missing))mediaPicked.delete(id);
+  const visible=pictureMedia(),n=visible.filter(m=>mediaPicked.has(m.id)).length,blocked=editBlocked();
+  $('addSelectedCues').textContent=n?`선택 큐 추가 (${n})`:'선택 큐 추가';$('addSelectedCues').disabled=!n||blocked;$('addAllCues').disabled=!visible.length||blocked;
+  $('mediaSelectAll').checked=!!visible.length&&n===visible.length;$('mediaSelectAll').indeterminate=n>0&&n<visible.length;$('mediaSelectAll').disabled=!visible.length;
+ }
+ function addCuesFor(list){
+  guardEdit();const first=state.cues.length;
+  for(const m of list)state.cues.push({id:uuid(),name:m.name,mediaId:m.id,playbackMediaId:null,layer:0,in:0,out:m.kind==='image'?10:(m.duration||10),mode:'once',auto:false,tracks:[],saturation:100,brightness:100,volume:100,blackBefore:0,fadeIn:0,fadeOut:0,note:''});
+  if(!list.length)return 0;mark();renderQueue();selectCue(state.cues[first].id).catch(error);return list.length;
+ }
  function renderLibrary(){
   const list=$('mediaList');list.replaceChildren();
   const query=mediaFilter.trim().toLowerCase();
   state.media.filter(m=>!m.cache&&!m.name.startsWith('↔ ')&&(!query||m.name.toLowerCase().includes(query))).forEach(m=>{
-   const item=document.createElement('div');item.className='media-item'+(m.missing?' missing':'');
+   const item=document.createElement('div');item.className='media-item'+(m.missing?' missing':'')+(mediaPicked.has(m.id)?' picked':'');
+   // v0.15.3: checkbox for adding several pictures to the cue list at once.
+   if(m.kind!=='audio'&&!m.missing){const pick=document.createElement('input');pick.type='checkbox';pick.className='media-pick';pick.checked=mediaPicked.has(m.id);pick.title='선택 (선택 큐 추가)';pick.onclick=e=>e.stopPropagation();pick.onchange=()=>{if(pick.checked)mediaPicked.add(m.id);else mediaPicked.delete(m.id);item.classList.toggle('picked',pick.checked);renderMediaBatch();};item.append(pick);}
    // Drag a picture onto the cue list to add a cue there (audio: onto a cue row as a track).
    item.draggable=!m.missing;item.ondragstart=e=>{e.dataTransfer.setData('application/x-raon-media',m.id);e.dataTransfer.effectAllowed='copy';};
    const title=document.createElement('strong');title.textContent=(m.kind==='image'?'▧ ':m.kind==='audio'?'♪ ':'▷ ')+m.name;title.title=m.path;
@@ -74,6 +90,7 @@ async function init(){
    add.onclick=action(async()=>{guardEdit();if(m.missing){const replacement=await window.native.relink(m.id);if(replacement){Object.assign(m,replacement);for(const c of state.cues)if(c.mediaId===m.id)c.playbackMediaId=null;renderLibrary();renderQueue();if(selected()?.mediaId===m.id||selected()?.tracks?.some(t=>t.mediaId===m.id))await selectCue(selectedId);mark();}}else if(m.kind==='audio')await addTrack(m);else addCue(m);});
    const remove=document.createElement('button');remove.className='small';remove.textContent='빼기';remove.title='미디어 목록에서 뺍니다 (원본 파일은 지우지 않습니다)';remove.onclick=action(()=>{guardEdit();return removeMedia(m);});
    actions.append(add,remove);
+   queueMicrotask(renderMediaBatch);
    // Only for codecs the player may not decode (H.265, ProRes …); H.264/VP9/AV1 need no conversion.
    if(m.kind==='video'&&!m.missing&&environment.ffmpeg&&!m.sourceId&&!(m.codec&&PLAYABLE.has(String(m.codec).toLowerCase()))){const convert=document.createElement('button');convert.className='small compat';convert.textContent='호환 변환';convert.title='로컬에서 H.264 MP4 또는 알파 VP9 WebM 호환본 생성';convert.onclick=action(async()=>{guardEdit();
     $('job').querySelector('h2').textContent='공연용 호환 포맷 변환';$('job').querySelector('p').textContent='원본을 유지하고 로컬 호환본을 만듭니다. 알파는 VP9 WebM으로 보존하며, 일반 영상은 H.264 MP4로 변환합니다.';$('job').showModal();$('jobProgress').textContent='로컬 변환 준비 중…';
@@ -97,7 +114,7 @@ async function init(){
    const missing=mediaById(c.mediaId)?.missing,ready=engine.prepared?.cue.id===c.id;
    const label=missing?'MISSING':onAir&&!(next&&ready)?'ON AIR':ready?'NEXT · READY':next?'NEXT':c.mode==='pingpong'&&!c.playbackMediaId?'FILE':'STANDBY';
    const colored=(c.saturation??100)!==100||(c.brightness??100)!==100,tracks=c.tracks?.length||0;
-   const modeLabel=(c.blackBefore>0?`■${c.blackBefore}s → `:'')+(MODE_LABEL[c.mode]||c.mode)+(tracks?` · ♪${tracks}`:'')+(colored?' · 색':'');
+   const modeLabel=(c.blackBefore>0?`■${c.blackBefore}s → `:'')+(c.fadeIn>0?`◑${c.fadeIn}s `:'')+(MODE_LABEL[c.mode]||c.mode)+(c.fadeOut>0?` ◐${c.fadeOut}s`:'')+(tracks?` · ♪${tracks}`:'')+(colored?' · 색':'')+((c.volume??100)!==100?` · 🔊${c.volume}%`:'');
    const range=c.mode==='full'?'전체':`${fmt(c.in)} → ${fmt(c.out)}`;
    const values=[String(i+1).padStart(2,'0'),c.name,c.note||'','L'+(c.layer+1),range,(c.auto?'⤵ ':'')+modeLabel,label];
    values.forEach((v,index)=>{const td=row.children[index];if(td.textContent!==v)td.textContent=v;if(index===2&&td.title!==v)td.title=v;if(index===6){const cls=label==='NEXT · READY'?'ready':label==='MISSING'?'error':label==='ON AIR'?'onair-label':'';if(td.className!==cls)td.className=cls;}});
@@ -110,17 +127,18 @@ async function init(){
  function inspector(){
   const c=selected(),blocked=editBlocked();const fields=['cueName','cueLayer','cueIn','cueOut','cueMode','cueAuto','cueNote',...EXTRA_FIELDS,'editTracks','resetColor'];fields.forEach(id=>$(id).disabled=!c||blocked);
   $('prepareLoop').disabled=!c||blocked||c.mode!=='pingpong'||!!c.playbackMediaId||!environment.ffmpeg;$('prepareLoop').hidden=!c||c.mode!=='pingpong';
-  for(const id of ['duplicateCue','moveUp','moveDown','deleteCue'])$(id).disabled=!c||blocked;
+  for(const id of ['duplicateCue','moveTop','moveUp','moveDown','moveBottom','moveTo','deleteCue'])$(id).disabled=!c||blocked;
   renderNext();renderMarks();
-  if(!c){$('cueBlackBefore').value='';$('cueNote').value='';$('trackCount').textContent='0';showColor(100,100);return;}
+  if(!c){$('cueBlackBefore').value='';$('cueFadeIn').value='';$('cueFadeOut').value='';showVolume(100);$('cueNote').value='';$('trackCount').textContent='0';showColor(100,100);return;}
   $('cueName').value=c.name;$('cueLayer').value=String(c.layer);$('cueIn').value=c.in;$('cueOut').value=c.out;$('cueMode').value=c.mode;$('cueAuto').checked=c.auto;$('cueNote').value=c.note||'';
   // Arrow keys in IN/OUT step one frame of the clip.
   {const fps=mediaById(c.mediaId)?.fps||0,step=fps>0?String(Math.round(1e6/fps)/1e6):'0.001';$('cueIn').step=step;$('cueOut').step=step;$('frameHint').textContent=fps>0?`${Math.round(fps*1000)/1000}fps · ↑↓ 1프레임`:'';}
   for(const id of ['cueIn','cueOut'])$(id).disabled=c.mode==='full'||blocked;
-  $('cueBlackBefore').value=c.blackBefore||0;$('trackCount').textContent=String(c.tracks?.length||0);showColor(c.saturation??100,c.brightness??100);
+  $('cueBlackBefore').value=c.blackBefore||0;$('cueFadeIn').value=c.fadeIn||0;$('cueFadeOut').value=c.fadeOut||0;showVolume(c.volume??100);$('trackCount').textContent=String(c.tracks?.length||0);showColor(c.saturation??100,c.brightness??100);
   $('selectedName').textContent=c.name;$('cacheState').textContent=c.mode==='pingpong'?(c.playbackMediaId?'핑퐁 파일 준비됨 · 영상 전용 (오디오는 트랙으로)':'핑퐁 파일을 먼저 생성하세요'):c.mode==='full'?'영상 처음부터 끝까지 반복합니다':c.mode==='loop'?'IN→OUT 구간을 반복합니다':'구간 편집은 다음 GO에 반영됩니다';
   if($('tracksDialog').open)renderTrackRows();
  }
+ function showVolume(v){$('cueVolume').value=v;if(document.activeElement!==$('volumeNum'))$('volumeNum').value=v;}
  function showColor(s,b){$('cueSaturation').value=s;$('cueBrightness').value=b;for(const [id,v] of [['saturationNum',s],['brightnessNum',b]])if(document.activeElement!==$(id))$(id).value=v;}
  // Scroll only the cue list itself to show the NEXT row (scrollIntoView moved the whole screen too).
  function scrollQueueTo(row){const box=$('queueScroll'),head=box.querySelector('thead')?.offsetHeight||0,r=row.getBoundingClientRect(),b=box.getBoundingClientRect();
@@ -181,7 +199,7 @@ async function init(){
  }
  function addCue(m,index=state.cues.length){
   guardEdit();if(m.kind==='audio')return addTrack(m);
-  const cue={id:uuid(),name:m.name,mediaId:m.id,playbackMediaId:null,layer:0,in:0,out:m.kind==='image'?10:(m.duration||10),mode:'once',auto:false,tracks:[],saturation:100,brightness:100,blackBefore:0,note:''};state.cues.splice(Math.max(0,Math.min(index,state.cues.length)),0,cue);mark();selectCue(cue.id).catch(error);
+  const cue={id:uuid(),name:m.name,mediaId:m.id,playbackMediaId:null,layer:0,in:0,out:m.kind==='image'?10:(m.duration||10),mode:'once',auto:false,tracks:[],saturation:100,brightness:100,volume:100,blackBefore:0,fadeIn:0,fadeOut:0,note:''};state.cues.splice(Math.max(0,Math.min(index,state.cues.length)),0,cue);mark();selectCue(cue.id).catch(error);
  }
  // Audio tracks: BGM starts with the cue by default, SFX waits for a manual
  // trigger. Track edits are applied live, also to the cue on air.
@@ -319,6 +337,9 @@ async function init(){
  const doBlack=()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');pendingAuto=null;++projectSerial;engine.black();holding=false;renderHold();$('pgmEmpty').hidden=true;$('programTitle').textContent='BLACK';$('programState').textContent='BLACK';renderLayers();renderQueue();ramSweep();status('출력을 BLACK으로 전환했습니다.');};
  const disarmBlack=()=>{blackArmedUntil=0;$('black').classList.remove('armed');$('black').textContent='BLACK';};
  const pressBlack=()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');if(performance.now()<blackArmedUntil){disarmBlack();doBlack();return;}blackArmedUntil=performance.now()+2000;$('black').classList.add('armed');$('black').textContent='한 번 더 = BLACK';status('BLACK: 2초 안에 한 번 더 누르면 출력이 꺼집니다 (Esc 취소).');setTimeout(()=>{if(blackArmedUntil&&performance.now()>=blackArmedUntil)disarmBlack();},2100);};
+ // 페이드 아웃 (v0.15.3): to black and stop; BGM marked "페이드 아웃 후에도 계속" goes on.
+ const doFadeOut=async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');pendingAuto=null;const r=await engine.command('fadeOut');if(!r?.layers){status('페이드 아웃할 송출 영상이 없습니다.');return;}status(`페이드 아웃 ${r.seconds}초 · 끝나면 블랙에서 멈춥니다 (표시한 BGM은 계속).`);};
+ $('fadeOutBtn').onclick=action(doFadeOut);window.playerDiagnostics.fadeOut=doFadeOut;
  $('black').onclick=action(pressBlack);
  window.playerDiagnostics.black=doBlack;
  $('lock').onclick=()=>{locked=!locked;engine.sync(state,locked);$('lock').textContent='출력 잠금 '+(locked?'켜짐':'꺼짐');$('lock').classList.toggle('locked',locked);$('go').disabled=locked||!engine.prepared?.ready;disarmBlack();renderLayers();inspector();status(locked?'GO·BLACK·레이어 조작과 큐 편집을 잠갔습니다.':'출력 잠금을 해제했습니다.');};
@@ -349,6 +370,18 @@ async function init(){
  $('deleteCue').onclick=action(async()=>{guardEdit();const index=state.cues.findIndex(c=>c.id===selectedId);if(index<0)return;const c=state.cues[index];
   if(activeIds().has(c.id))throw new Error('송출 중인 큐는 삭제할 수 없습니다. 다음 큐로 넘기거나 BLACK한 뒤 삭제하세요.');
   if(!confirm(`큐 ${String(index+1).padStart(2,'0')} "${c.name}"을(를) 삭제할까요?\n(미디어 파일은 그대로 남습니다)`))return;state.cues.splice(index,1);mark();await selectCue(state.cues[Math.min(index,state.cues.length-1)]?.id||null);});
+ // v0.15.3 batch add
+ $('mediaSelectAll').onchange=()=>{const all=$('mediaSelectAll').checked;for(const m of pictureMedia())all?mediaPicked.add(m.id):mediaPicked.delete(m.id);renderLibrary();};
+ $('addSelectedCues').onclick=action(()=>{const list=pictureMedia().filter(m=>mediaPicked.has(m.id));const n=addCuesFor(list);mediaPicked.clear();renderLibrary();status(`큐 ${n}개를 맨 끝에 추가했습니다.`);});
+ $('addAllCues').onclick=action(()=>{
+  const used=new Set(state.cues.map(c=>c.mediaId)),hasCopy=new Set(state.media.filter(m=>m.sourceId).map(m=>m.sourceId));
+  const visible=pictureMedia(),list=visible.filter(m=>!used.has(m.id)&&!hasCopy.has(m.id)&&!(m.sourceId&&used.has(m.sourceId)));
+  const n=addCuesFor(list),skipped=visible.length-n;status(n?`큐 ${n}개를 맨 끝에 추가했습니다.${skipped?` (이미 큐에 있거나 호환본으로 대신한 ${skipped}개 제외)`:''}`:'추가할 새 미디어가 없습니다. 모두 이미 큐에 있습니다.');
+ });
+ // v0.15.3 move to top / bottom / number
+ const moveSelectedTo=target=>{if(editBlocked())return;const index=state.cues.findIndex(c=>c.id===selectedId);if(index<0)return;const to=Math.max(0,Math.min(state.cues.length-1,target));if(to===index)return;const [cue]=state.cues.splice(index,1);state.cues.splice(to,0,cue);renderQueue();mark();status(`"${cue.name}" → ${to+1}번`);};
+ $('moveTop').onclick=()=>moveSelectedTo(0);$('moveBottom').onclick=()=>moveSelectedTo(state.cues.length-1);
+ $('moveTo').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const n=Math.round(Number($('moveTo').value));if(Number.isFinite(n)&&n>=1)moveSelectedTo(n-1);$('moveTo').value='';$('moveTo').blur();}else if(e.key==='Escape'){$('moveTo').value='';$('moveTo').blur();}};
  for(const [id,delta] of [['moveUp',-1],['moveDown',1]])$(id).onclick=()=>{if(editBlocked())return;const index=state.cues.findIndex(c=>c.id===selectedId);if(index<0||index+delta<0||index+delta>=state.cues.length)return;[state.cues[index],state.cues[index+delta]]=[state.cues[index+delta],state.cues[index]];renderQueue();mark();};
  const edit=async()=>{
   const c=selected();if(!c)return;if(editBlocked()){inspector();guardEdit();}const m=mediaById(c.mediaId),mode=$('cueMode').value;let start=Number($('cueIn').value),end=Number($('cueOut').value);
@@ -356,14 +389,14 @@ async function init(){
   if(mode==='full'&&m.kind!=='image'){start=0;end=m.duration||end;}
   if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||m.kind!=='image'&&end>m.duration+.02){inspector();throw new Error('IN은 0 이상, OUT은 IN 이후이며 영상 길이 이내여야 합니다.');}
   const changed=c.in!==start||c.out!==end||c.mode!==mode;
-  const dissolve=Math.min(30,Math.max(0,Number($('cueBlackBefore').value)||0)),layer=Number($('cueLayer').value);
+  const dissolve=Math.min(30,Math.max(0,Number($('cueBlackBefore').value)||0)),layer=Number($('cueLayer').value),secs=id=>Math.round(Math.min(30,Math.max(0,Number($(id).value)||0))*100)/100;
   // Media, range, mode or layer changes need a new READY deck. Name, auto,
   // dissolve, colour and audio tracks apply live (also to the cue on air).
   const reprepare=changed||layer!==c.layer;
-  Object.assign(c,{name:$('cueName').value.trim()||m.name,layer,in:start,out:end,mode,auto:$('cueAuto').checked,blackBefore:Math.round(dissolve*100)/100,note:$('cueNote').value.trim().slice(0,300)});if(changed)c.playbackMediaId=null;mark();
+  Object.assign(c,{name:$('cueName').value.trim()||m.name,layer,in:start,out:end,mode,auto:$('cueAuto').checked,blackBefore:Math.round(dissolve*100)/100,fadeIn:secs('cueFadeIn'),fadeOut:secs('cueFadeOut'),note:$('cueNote').value.trim().slice(0,300)});if(changed)c.playbackMediaId=null;mark();
   if(reprepare)await selectCue(c.id);else{renderQueue();inspector();}
  };
- for(const id of ['cueName','cueLayer','cueIn','cueOut','cueMode','cueAuto','cueBlackBefore','cueNote'])$(id).onchange=action(edit);
+ for(const id of ['cueName','cueLayer','cueIn','cueOut','cueMode','cueAuto','cueBlackBefore','cueFadeIn','cueFadeOut','cueNote'])$(id).onchange=action(edit);
  // IN / OUT ← where the on-air clip is now (rounded to the clip's frame).
  for(const [id,key] of [['markIn','cueIn'],['markOut','cueOut']])$(id).onclick=action(async()=>{
   guardEdit();const c=selected(),d=markDeck(c);if(!d)throw new Error('이 큐의 영상이 송출 중일 때만 현재 위치를 찍을 수 있습니다. GO한 뒤 일시정지하거나 PGM 타임라인으로 위치를 옮기세요.');
@@ -377,6 +410,11 @@ async function init(){
   $(num).oninput=()=>{if($(num).value!==''&&Number.isFinite(Number($(num).value)))setColor($(num).value);};$(num).onchange=()=>{setColor($(num).value===''?100:$(num).value);$(num).value=selected()?.[key]??100;};
   $(num).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$(num).blur();}else if(e.key==='Escape'){e.preventDefault();$(num).value=selected()?.[key]??100;$(num).blur();}};
  }
+ // 영상 볼륨 (v0.15.3): the cue's own video sound, live on air too.
+ {const setVolume=v=>{const c=selected();if(!c||editBlocked()){inspector();return;}c.volume=Math.max(0,Math.min(200,Math.round(Number(v)||0)));showVolume(c.volume);mark();renderQueue();};
+  $('cueVolume').oninput=()=>setVolume($('cueVolume').value);
+  $('volumeNum').oninput=()=>{if($('volumeNum').value!==''&&Number.isFinite(Number($('volumeNum').value)))setVolume($('volumeNum').value);};$('volumeNum').onchange=()=>{setVolume($('volumeNum').value===''?100:$('volumeNum').value);$('volumeNum').value=selected()?.volume??100;};
+  $('volumeNum').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('volumeNum').blur();}else if(e.key==='Escape'){e.preventDefault();$('volumeNum').value=selected()?.volume??100;$('volumeNum').blur();}};}
  $('resetColor').onclick=()=>{const c=selected();if(!c||editBlocked())return;c.saturation=100;c.brightness=100;showColor(100,100);mark();renderQueue();};
  // ---- audio track editor ----
  const commitTracks=(rerender=false)=>{mark();renderQueue();$('trackCount').textContent=String(selected()?.tracks?.length||0);if(rerender)renderTrackRows();};
@@ -396,12 +434,13 @@ async function init(){
    const start=select([['cue','큐와 함께 (처음부터)'],['manual','수동 (버튼·숫자키)'],['delay','지연 (영상 재생 후 N초)']],t.start);start.onchange=()=>{t.start=start.value;commitTracks(true);};
    const delay=number(0,86400,.1,t.delay||0);delay.disabled=t.start!=='delay';delay.onchange=()=>{t.delay=Math.max(0,Number(delay.value)||0);commitTracks();};
    const loop=document.createElement('input');loop.type='checkbox';loop.checked=!!t.loop;loop.onchange=()=>{t.loop=loop.checked;commitTracks();};
+   const keep=document.createElement('input');keep.type='checkbox';keep.checked=!!t.keepOnFade;keep.title='이 큐가 페이드 아웃(영상 끝 또는 F)으로 블랙이 되어도 이 트랙은 멈추지 않고 계속 흐릅니다. 다음 큐에서 "앞 큐에서 이어서"로 이어받을 수 있습니다.';keep.onchange=()=>{t.keepOnFade=keep.checked;commitTracks();};
    const carry=document.createElement('input');carry.type='checkbox';carry.checked=!!t.carry;carry.title='앞 큐에서 같은 파일이 재생 중이면 처음부터 다시 틀지 않고 그대로 이어 갑니다 (영상만 바뀜). 바로 이 큐로 건너뛰면 평소처럼 시작합니다.';carry.onchange=()=>{t.carry=carry.checked;commitTracks();};
    const channels=document.createElement('div');channels.className='channel-picks';channels.title='체크한 스피커로만 출력 · 아무것도 체크하지 않으면 자동';
    CHANNELS.forEach((name,ch)=>{const l=document.createElement('label');const box=document.createElement('input');box.type='checkbox';box.checked=(t.channels||[]).includes(ch);box.onchange=()=>{const set=new Set(t.channels||[]);box.checked?set.add(ch):set.delete(ch);t.channels=[...set].sort((a,b)=>a-b);auto.textContent=t.channels.length?'':'자동';commitTracks();};l.append(box,name);channels.append(l);});
    const auto=document.createElement('span');auto.className='channel-auto';auto.textContent=t.channels?.length?'':'자동';channels.append(auto);
    const remove=document.createElement('button');remove.className='small';remove.textContent='삭제';remove.onclick=()=>{c.tracks.splice(i,1);commitTracks(true);};
-   row.append(field(`${i+1}. 종류`,kind),field('오디오 파일',file,'wide'),field('볼륨 %',volume),field('파일 시작 위치 · 초',offset),field('시작',start),field('지연 · 초',delay),field('반복',loop,'check'),field('앞 큐에서 이어서',carry,'check'),field('출력 채널 (5.1)',channels,'wide'),remove);
+   row.append(field(`${i+1}. 종류`,kind),field('오디오 파일',file,'wide'),field('볼륨 %',volume),field('파일 시작 위치 · 초',offset),field('시작',start),field('지연 · 초',delay),field('반복',loop,'check'),field('앞 큐에서 이어서',carry,'check'),field('페이드 아웃 후에도 계속',keep,'check'),field('출력 채널 (5.1)',channels,'wide'),remove);
    box.append(row);
   });
  }
@@ -497,6 +536,7 @@ async function init(){
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();stepNext(e.key==='ArrowDown'?1:-1);return;}
   const key=e.key.toLowerCase();
   if(key==='b'){e.preventDefault();action(pressBlack)();return;}
+  if(key==='f'&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();if(!e.repeat)action(doFadeOut)();return;}
   if(key==='p'){e.preventDefault();$('hold').click();return;}
   if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&panTarget()){e.preventDefault();panKeyDown(e.key==='ArrowRight'?1:-1,e.shiftKey);return;}
   if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!showMode){e.preventDefault();seekBy(e.key==='ArrowRight'?10:-10);return;}

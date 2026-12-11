@@ -58,9 +58,9 @@ test('audio tracks, colour and dissolve are validated; v0.12 BGM fields migrate 
  const [c1,c2]=p.cues;
  assert.equal(c1.mode,'full');assert.deepEqual([c1.saturation,c1.brightness,c1.blackBefore],[200,0,30]);
  assert.equal(c1.tracks.length,2,'missing media track dropped');
- assert.deepEqual(c1.tracks[0],{id:'b',mediaId:'a',kind:'bgm',volume:1,loop:true,offset:12.5,start:'cue',delay:0,carry:false,channels:[0,1,4]});
+ assert.deepEqual(c1.tracks[0],{id:'b',mediaId:'a',kind:'bgm',volume:1,loop:true,offset:12.5,start:'cue',delay:0,carry:false,keepOnFade:false,channels:[0,1,4]});
  assert.notEqual(c1.tracks[1].id,'b','duplicate track id renamed');assert.equal(c1.tracks[1].start,'manual','SFX defaults to manual');assert.equal(c1.tracks[1].delay,0);
- assert.deepEqual(c2.tracks,[{id:'bgm',mediaId:'a',kind:'bgm',volume:.4,loop:true,offset:0,start:'cue',delay:0,carry:false,channels:[]}]);
+ assert.deepEqual(c2.tracks,[{id:'bgm',mediaId:'a',kind:'bgm',volume:.4,loop:true,offset:0,start:'cue',delay:0,carry:false,keepOnFade:false,channels:[]}]);
  assert.equal(c2.blackBefore,1.23);assert.equal(c2.bgmMediaId,undefined);
  const plain=normalizeProject({...base,cues:[{id:'c',mediaId:'v'}]},'.').cues[0];
  assert.deepEqual([plain.tracks,plain.saturation,plain.brightness,plain.blackBefore],[[],100,100,0]);
@@ -106,4 +106,10 @@ test('audio track "앞 큐에서 이어서" (carry) is kept (v0.15.2)',()=>{
  const p=normalizeProject({schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'},{id:'a',path:'b.wav',kind:'audio'}],
   cues:[{id:'c',mediaId:'v',tracks:[{id:'t1',mediaId:'a',carry:1},{id:'t2',mediaId:'a'}]}]},'.');
  assert.deepEqual(p.cues[0].tracks.map(t=>t.carry),[true,false]);
+});
+test('cue volume, fade in / fade out and keepOnFade are validated (v0.15.3)',()=>{
+ const p=normalizeProject({schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'},{id:'a',path:'b.wav',kind:'audio'}],
+  cues:[{id:'c',mediaId:'v',volume:250,fadeIn:1.234,fadeOut:99,tracks:[{id:'t',mediaId:'a',keepOnFade:1}]},{id:'d',mediaId:'v'}]},'.');
+ assert.deepEqual([p.cues[0].volume,p.cues[0].fadeIn,p.cues[0].fadeOut,p.cues[0].tracks[0].keepOnFade],[200,1.23,30,true]);
+ assert.deepEqual([p.cues[1].volume,p.cues[1].fadeIn,p.cues[1].fadeOut],[100,0,0]);
 });

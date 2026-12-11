@@ -6,7 +6,7 @@ window.playbackEngine=engine;
 let manifest={cues:[],media:[],views:[]},locked=false,sequence=0,preparing=null,autoSerial=0,prepareSerial=0;
 const outputPool=[];let poolReady;
 const failedOutputs=new Map(),outputs=new Map(),ids=new WeakMap();let nextId=0;
-function deck(d){if(!d)return null;if(!ids.has(d))ids.set(d,++nextId);return {uid:ids.get(d),cue:d.cue,media:d.media,ready:d.ready,playing:d.playing,ended:d.ended,time:d.time,frameIndex:d.frameIndex,absoluteFrame:d.absoluteFrame,behindFrames:d.behindFrames,fade:d.fade,in:d.in,out:d.out,rate:d.rate,stream:!!d.stream,tracks:d.tracksState(),audioChannels:d.cache?.audio?.numberOfChannels||d.media.audioChannels||0,cache:d.cache?{frames:d.cache.frames,fps:d.cache.fps,duration:d.cache.duration}:null};}
+function deck(d){if(!d)return null;if(!ids.has(d))ids.set(d,++nextId);return {uid:ids.get(d),cue:d.cue,media:d.media,ready:d.ready,playing:d.playing,ended:d.ended,time:d.time,frameIndex:d.frameIndex,absoluteFrame:d.absoluteFrame,behindFrames:d.behindFrames,fade:d.fade,fadedOut:!!d.fadedOut,fadingOut:d.manualFadeAt!=null&&!d.fadedOut,onAir:!!d.onAir,in:d.in,out:d.out,rate:d.rate,stream:!!d.stream,tracks:d.tracksState(),audioChannels:d.cache?.audio?.numberOfChannels||d.media.audioChannels||0,cache:d.cache?{frames:d.cache.frames,fps:d.cache.fps,duration:d.cache.duration}:null};}
 function snapshot(){return {sequence:++sequence,active:engine.active.map(deck),prepared:deck(engine.prepared),fps:engine.fps,running:engine.running,generation:engine.generation||0,transition:engine.transition,audio:audioInfo()&&{...audioInfo(),levels:audioLevels(),faders:channelLevels()},maxTexture:engine.pgm.maxTexture,memory:{...loopMemory(),gpu:engine.pgm.gpuMemory()},output:engine.output,canvas:engine.canvas,pans:panState(),layerSizes:engine.active.map(d=>d?{width:d.width,height:d.height}:null)};}
 // Audio track files are looked up in the synced project, so on-air edits can
 // load new tracks without re-preparing the picture.
@@ -113,7 +113,7 @@ const methods={
  audioTest:async()=>{const ok=await channelTest((ch,n)=>emit('audioTest',{channel:ch,name:CHANNEL_NAMES[ch],outputChannels:n}));emit('audioTest',{done:true});return ok;},
  go:async()=>deck(await go()),
  hold:()=>{++autoSerial;engine.hold();},resume:()=>{assertOutputs();engine.resume();},
- black:()=>{++autoSerial;engine.black();for(const w of outputs.values())if(!w.closed)w.forceBlack?.();},clearPreview:()=>{++prepareSerial;engine.clearPreview();},
+ fadeOut:()=>engine.fadeOutAll(),black:()=>{++autoSerial;engine.black();for(const w of outputs.values())if(!w.closed)w.forceBlack?.();},clearPreview:()=>{++prepareSerial;engine.clearPreview();},
  resize:({output})=>engine.resize(output),
  mute:({uid,muted})=>engine.active.find(d=>ids.get(d)===uid)?.setMuted(muted),
  dispose:({uid})=>{const i=engine.active.findIndex(d=>ids.get(d)===uid);if(i>=0){engine.active[i].dispose();engine.active[i]=null;}},

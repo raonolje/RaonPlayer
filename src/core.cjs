@@ -47,6 +47,9 @@ function normalizeProject(input, baseDir) {
       tracks: normalizeTracks(c, ids),
       // Per-cue picture adjustment in percent (100 = unchanged).
       saturation: Math.round(finite(c.saturation,0,200,100)), brightness: Math.round(finite(c.brightness,0,200,100)),
+      // v0.15.3: volume of the video's own sound (%), fade in at GO / fade out at the end (or the 페이드 아웃 button), seconds.
+      volume: Math.round(finite(c.volume,0,200,100)),
+      fadeIn: Math.round(finite(c.fadeIn,0,MAX_DISSOLVE,0)*100)/100, fadeOut: Math.round(finite(c.fadeOut,0,MAX_DISSOLVE,0)*100)/100,
       // Seconds to dissolve the current picture on this cue's layer to black
       // before this cue starts (0 = cut).
       blackBefore: Math.round(finite(c.blackBefore,0,MAX_DISSOLVE,0)*100)/100,
@@ -86,6 +89,8 @@ function normalizeTracks(c, ids) {
       start: TRACK_STARTS.has(t.start) ? t.start : (kind === 'sfx' ? 'manual' : 'cue'), delay:finite(t.delay,0,86400,0),
       // carry (v0.15.2): if the same file is already playing on air (previous cue), keep it running instead of restarting.
       carry:!!t.carry,
+      // keepOnFade (v0.15.3): keeps playing when the cue fades out to black (actors move in the blackout).
+      keepOnFade:!!t.keepOnFade,
       // channels: 5.1 speaker indexes (0 L,1 R,2 C,3 LFE,4 SL,5 SR); empty = automatic.
       channels:[...new Set((Array.isArray(t.channels) ? t.channels : []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < 6))].sort((a,b) => a - b) };
   });

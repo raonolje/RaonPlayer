@@ -82,7 +82,36 @@ export class Deck {
   if(!t.src)return;t.src.disconnect();t.router?.disconnect();t.router=null;
   if(t.spec.channels?.length){t.router=channelRouter(loopAudio(),t.spec.channels);t.src.connect(t.router.input);t.router.output.connect(t.gain);}else t.src.connect(t.gain);
  }
- applyTrack(t,rewire){if(!t.el)return;t.el.loop=!!t.spec.loop;if(this.fadeStart==null)t.gain.gain.value=t.spec.volume??1;if(rewire)this.wireTrack(t);}
+ applyTrack(t,rewire){if(!t.el)return;t.el.loop=!!t.spec.loop;if(this.fadeStart==null)t.gain.gain.value=(t.spec.volume??1)*this.trackFactor(t);if(rewire)this.wireTrack(t);}
+ // ---- v0.15.3 cue fades ----
+ // inF: fade in after GO (play time, so HOLD pauses it). outF: fade out at the
+ // end of a "once" cue, or after the 페이드 아웃 button (any cue, also loops).
+ fadeParts(){
+  let inF=1,outF=1;const fi=Number(this.cue.fadeIn)||0,fo=Number(this.cue.fadeOut)||0;
+  if(this.onAir&&fi>0)inF=Math.max(0,Math.min(1,this.playClock/fi));
+  if(fo>0&&this.cue.mode==='once'&&this.media.kind!=='audio')outF=this.ended?0:Math.max(0,Math.min(1,(this.out-.012-this.time)/fo));
+  if(this.manualFadeAt!=null)outF=Math.min(outF,Math.max(0,1-(performance.now()-this.manualFadeAt)/this.manualFadeMs));
+  if(this.fadedOut)outF=0;
+  return {inF,outF};
+ }
+ get edgeFade(){const {inF,outF}=this.fadeParts();return inF*outF;}
+ // A carried BGM is already playing: no fade in. keepOnFade tracks ignore the fade out.
+ trackFactor(t){const {inF,outF}=this.fadeParts();return (t.carried?1:inF)*(t.spec.keepOnFade?1:outF);}
+ get videoLevel(){return this.muted?0:this.edgeFade*Math.max(0,Math.min(2,(this.cue.volume??100)/100));}
+ startManualFade(seconds){if(this.fadedOut||this.manualFadeAt!=null)return;this.manualFadeAt=performance.now();this.manualFadeMs=Math.max(50,seconds*1000);}
+ // Called every frame for on-air decks: audio follows the fades; when the fade
+ // out is complete the picture stops (black) and only keepOnFade tracks go on.
+ applyEdge(){
+  if(this.disposed)return;const {outF}=this.fadeParts(),c=loopAudio(),now=c.currentTime;
+  const drive=(param,v,tau=.03)=>{if(!param||param.__raonTarget===v)return;param.__raonTarget=v;param.cancelScheduledValues(now);param.setTargetAtTime(v,now,tau);};
+  const v=this.videoLevel;drive(this.gain?.gain,v);drive(this.loopGain?.gain,v);
+  for(const t of this.tracks.values())if(t.gain)drive(t.gain.gain,(t.spec.volume??1)*this.trackFactor(t),.06);
+  if(outF<=0&&!this.fadedOut&&(this.manualFadeAt!=null||this.ended||this.cue.mode==='once')){
+   this.fadedOut=true;if(this.playing)this.pause(true);
+   for(const t of this.tracks.values())if(!t.spec.keepOnFade&&t.el&&!t.el.paused){t.el.pause();t.started=false;}
+   this.onFadedOut?.(this);
+  }
+ }
  startTrack(t,restart=true){if(!t.el||this.disposed)return;if(restart){try{t.el.currentTime=this.trackOffset(t);}catch{}}t.started=true;loopAudio().resume();t.el.play().catch(()=>{});}
  stopTrack(t){if(!t.el)return;t.el.pause();try{t.el.currentTime=this.trackOffset(t);}catch{}t.started=false;}
  // Operator trigger (button / number key): play restarts from the offset.
@@ -110,17 +139,17 @@ export class Deck {
     const o=[...d.tracks.values()].find(o=>o.el&&o.fired&&o.spec.mediaId===t.spec.mediaId&&!moved.some(m=>m.o===o));
     if(!o)continue;
     if(o.el.paused||o.el.ended){t.fired=true;moved.push({d,o,t,swapped:false});break;}
-    swapTrackAudio(t,this,o,d);t.fired=true;o.fired=false;
-    rampTo(t.gain.gain,t.spec.volume??1,.4);moved.push({d,o,t,swapped:true});break;
+    const oc=!!o.carried;swapTrackAudio(t,this,o,d);t.fired=true;o.fired=false;t.carried=true;o.carried=false;
+    t.gain.gain.__raonTarget=undefined;rampTo(t.gain.gain,t.spec.volume??1,.4);moved.push({d,o,t,swapped:true,oc});break;
    }
   }
   return moved;
  }
  // Undo adoptTracks (cue change cancelled): the BGM goes back to its deck.
  returnTracks(moved){
-  for(const {d,o,t,swapped} of moved.reverse()){
+  for(const {d,o,t,swapped,oc} of moved.reverse()){
    t.fired=false;if(!swapped||d.disposed||this.disposed)continue;
-   swapTrackAudio(t,this,o,d);o.fired=true;if(o.gain)o.gain.gain.value=o.spec.volume??1;if(t.el&&!t.el.paused)t.el.pause();
+   swapTrackAudio(t,this,o,d);o.fired=true;t.carried=false;o.carried=oc;if(o.gain)o.gain.gain.__raonTarget=undefined;if(o.gain)o.gain.gain.value=o.spec.volume??1;if(t.el&&!t.el.paused)t.el.pause();
   }
  }
  disposeTrack(t){const a=t.el;t.router?.disconnect();t.src?.disconnect();t.gain?.disconnect();t.el=null;if(a){a.pause();a.removeAttribute('src');a.load();}}
@@ -128,10 +157,10 @@ export class Deck {
  // Live edits from the operator apply without re-preparing: name, auto,
  // dissolve, colour and audio tracks (new files load in the background).
  updateCue(c){
-  if(!c||c.id!==this.cue.id)return;for(const k of ['name','auto','blackBefore','saturation','brightness'])this.cue[k]=c[k];
+  if(!c||c.id!==this.cue.id)return;for(const k of ['name','auto','blackBefore','saturation','brightness','volume','fadeIn','fadeOut'])this.cue[k]=c[k];
   this.cue.tracks=(c.tracks||[]).map(t=>({...t}));this.syncTracks(this.cue.tracks).catch(e=>this.onTrackError?.(e));
  }
- get fade(){return this.fadeStart==null?1:Math.max(0,1-(performance.now()-this.fadeStart)/this.fadeDuration);}
+ get fade(){return (this.fadeStart==null?1:Math.max(0,1-(performance.now()-this.fadeStart)/this.fadeDuration))*this.edgeFade;}
  startFade(seconds){this.fadeStart=performance.now();this.fadeDuration=Math.max(1,seconds*1000);if(this.fader)rampTo(this.fader.gain,0,seconds);}
  cancelFade(){this.fadeStart=null;if(this.fader)rampTo(this.fader.gain,1,.05);}
  // ---- picture ----
@@ -190,7 +219,7 @@ export class Deck {
  get height(){return this.cache?.height||this.element?.videoHeight||this.element?.naturalHeight||1;}
  get renderSource(){return this.frame||this.element;}
  get renderKey(){return this.cache?this.frameIndex:this.media.kind==='image'?'image':this.stream?this.swaps+':'+this.element.currentTime:this.element.currentTime;}
- setMuted(muted){if(this.element)this.element.muted=muted;if(this.standby)this.standby.muted=muted;if(this.gain)this.gain.gain.value=muted?0:1;if(this.loopGain)this.loopGain.gain.value=muted?0:1;this.muted=muted;}
+ setMuted(muted){if(this.element)this.element.muted=muted;if(this.standby)this.standby.muted=muted;this.muted=muted;const v=this.videoLevel;for(const g of [this.gain,this.loopGain])if(g){g.gain.cancelScheduledValues(0);g.gain.value=v;g.gain.__raonTarget=v;}}
  updateFrame(absolute){
   const index=absolute%this.cache.frames;
   if(index!==this.frameIndex){this.frame=this.cache.framesData[index];this.frameIndex=index;}
@@ -218,7 +247,7 @@ export class Deck {
  }
  startLoopAudio(muted=this.muted){
   if(!this.cache?.audio)return;const context=loopAudio(),source=context.createBufferSource(),gain=context.createGain();
-  source.buffer=this.cache.audio;source.loop=true;source.loopEnd=this.cache.duration;source.playbackRate.value=this.rate;gain.gain.value=muted?0:1;
+  source.buffer=this.cache.audio;source.loop=true;source.loopEnd=this.cache.duration;source.playbackRate.value=this.rate;gain.gain.value=muted?0:this.edgeFade*Math.max(0,Math.min(2,(this.cue.volume??100)/100));
   source.connect(gain).connect(this.ensureFader());source.start(context.currentTime,this.offset%this.cache.duration);this.audioSource=source;this.loopGain=gain;
  }
  stopLoopAudio(){this.audioSource?.stop();this.audioSource?.disconnect();this.loopGain?.disconnect();this.audioSource=null;this.loopGain=null;}
@@ -396,6 +425,7 @@ export class PlaybackEngine {
   // Carried BGM moves to the new cue first, so a black dissolve does not fade it.
   const carried=next.adoptTracks([outgoing,...this.active.filter(d=>d&&d!==outgoing)]);
   try{
+  next.onAir=true;
   if(outgoing&&dissolve>0&&outgoing.fade>0){
    this.transition={layer:next.cue.layer,seconds:dissolve,started:Date.now(),cue:next.cue.id};outgoing.startFade(dissolve);
    try{
@@ -411,11 +441,14 @@ export class PlaybackEngine {
   const old=this.active[next.cue.layer];this.active[next.cue.layer]=next;this.prepared=null;this.running=true;
   // Release the old decoder only after the newly active deck has been rendered.
   if(old)(this.retired??=[]).push(old);return next;
-  }catch(e){next.returnTracks(carried);throw e;}
+  }catch(e){next.onAir=false;next.returnTracks(carried);throw e;}
  }
  hold(){this.generation=(this.generation||0)+1;this.active.forEach(d=>d?.pause());this.prepared?.pause();for(const old of this.retired||[])old.pause();this.running=false;}
  nextPresentation(){return new Promise(resolve=>(this.presentationWaiters??=[]).push(resolve));}
- resume(){this.assertGPU();this.active.forEach((d,i)=>{if(!d)return;if(!d.ended)d.play(this.layers[i].mute).catch(e=>this.onError(e));else d.resumeTracks();});this.running=true;}
+ resume(){this.assertGPU();this.active.forEach((d,i)=>{if(!d)return;if(!d.ended&&!d.fadedOut)d.play(this.layers[i].mute).catch(e=>this.onError(e));else d.resumeTracks();});this.running=true;}
+ // v0.15.3 페이드 아웃: every on-air layer fades to black over its cue's 페이드 아웃
+ // time (2 s if not set) and stops; tracks marked "페이드 아웃 후에도 계속" go on.
+ fadeOutAll(){let n=0,longest=0;for(const d of this.active){if(!d||d.fadedOut||d.manualFadeAt!=null)continue;const s=Number(d.cue.fadeOut)>0?Number(d.cue.fadeOut):2;d.startManualFade(s);n++;longest=Math.max(longest,s);}return {layers:n,seconds:longest};}
  black(){this.generation=(this.generation||0)+1;this.prepared?.pause();this.active.forEach(d=>d?.dispose());this.active.fill(null);this.disposeRetired();this.running=false;}
  // Auto canvas (default): like an ordinary player, the composition takes the
  // native size of the base picture — the incoming cue when no lower layer is
@@ -445,7 +478,7 @@ export class PlaybackEngine {
   if(this.pgm.lost||this.pvw.lost){if(!this.contextError){this.contextError=true;this.hold();this.disposeRetired();this.fps=0;this.onError(new Error('GPU 컨텍스트가 중단되었습니다. 앱을 다시 실행해 주세요.'));}}
   else{
   try{
-   this.active.forEach(d=>{if(d?.tick(now))this.onEnd(d);});
+   this.active.forEach(d=>{if(d?.tick(now))this.onEnd(d);d?.applyEdge();});
    // A layer with pgm:false (v0.15) plays only into its own layer output window (PAN).
    const pgmLayers=this.layers.some(l=>l?.pgm===false)?this.layers.map(l=>l?.pgm===false?{...l,enabled:false}:l):this.layers;
    const master=this.canvas;this.pgm.render(this.active,pgmLayers,master);
