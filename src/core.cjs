@@ -84,6 +84,8 @@ function normalizeTracks(c, ids) {
       offset:finite(t.offset,0,86400,0),
       // start: with the cue / manual trigger / after a delay of video play time.
       start: TRACK_STARTS.has(t.start) ? t.start : (kind === 'sfx' ? 'manual' : 'cue'), delay:finite(t.delay,0,86400,0),
+      // carry (v0.15.2): if the same file is already playing on air (previous cue), keep it running instead of restarting.
+      carry:!!t.carry,
       // channels: 5.1 speaker indexes (0 L,1 R,2 C,3 LFE,4 SL,5 SR); empty = automatic.
       channels:[...new Set((Array.isArray(t.channels) ? t.channels : []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < 6))].sort((a,b) => a - b) };
   });

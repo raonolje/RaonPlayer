@@ -396,11 +396,12 @@ async function init(){
    const start=select([['cue','큐와 함께 (처음부터)'],['manual','수동 (버튼·숫자키)'],['delay','지연 (영상 재생 후 N초)']],t.start);start.onchange=()=>{t.start=start.value;commitTracks(true);};
    const delay=number(0,86400,.1,t.delay||0);delay.disabled=t.start!=='delay';delay.onchange=()=>{t.delay=Math.max(0,Number(delay.value)||0);commitTracks();};
    const loop=document.createElement('input');loop.type='checkbox';loop.checked=!!t.loop;loop.onchange=()=>{t.loop=loop.checked;commitTracks();};
+   const carry=document.createElement('input');carry.type='checkbox';carry.checked=!!t.carry;carry.title='앞 큐에서 같은 파일이 재생 중이면 처음부터 다시 틀지 않고 그대로 이어 갑니다 (영상만 바뀜). 바로 이 큐로 건너뛰면 평소처럼 시작합니다.';carry.onchange=()=>{t.carry=carry.checked;commitTracks();};
    const channels=document.createElement('div');channels.className='channel-picks';channels.title='체크한 스피커로만 출력 · 아무것도 체크하지 않으면 자동';
    CHANNELS.forEach((name,ch)=>{const l=document.createElement('label');const box=document.createElement('input');box.type='checkbox';box.checked=(t.channels||[]).includes(ch);box.onchange=()=>{const set=new Set(t.channels||[]);box.checked?set.add(ch):set.delete(ch);t.channels=[...set].sort((a,b)=>a-b);auto.textContent=t.channels.length?'':'자동';commitTracks();};l.append(box,name);channels.append(l);});
    const auto=document.createElement('span');auto.className='channel-auto';auto.textContent=t.channels?.length?'':'자동';channels.append(auto);
    const remove=document.createElement('button');remove.className='small';remove.textContent='삭제';remove.onclick=()=>{c.tracks.splice(i,1);commitTracks(true);};
-   row.append(field(`${i+1}. 종류`,kind),field('오디오 파일',file,'wide'),field('볼륨 %',volume),field('파일 시작 위치 · 초',offset),field('시작',start),field('지연 · 초',delay),field('반복',loop,'check'),field('출력 채널 (5.1)',channels,'wide'),remove);
+   row.append(field(`${i+1}. 종류`,kind),field('오디오 파일',file,'wide'),field('볼륨 %',volume),field('파일 시작 위치 · 초',offset),field('시작',start),field('지연 · 초',delay),field('반복',loop,'check'),field('앞 큐에서 이어서',carry,'check'),field('출력 채널 (5.1)',channels,'wide'),remove);
    box.append(row);
   });
  }

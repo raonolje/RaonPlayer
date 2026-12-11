@@ -58,9 +58,9 @@ test('audio tracks, colour and dissolve are validated; v0.12 BGM fields migrate 
  const [c1,c2]=p.cues;
  assert.equal(c1.mode,'full');assert.deepEqual([c1.saturation,c1.brightness,c1.blackBefore],[200,0,30]);
  assert.equal(c1.tracks.length,2,'missing media track dropped');
- assert.deepEqual(c1.tracks[0],{id:'b',mediaId:'a',kind:'bgm',volume:1,loop:true,offset:12.5,start:'cue',delay:0,channels:[0,1,4]});
+ assert.deepEqual(c1.tracks[0],{id:'b',mediaId:'a',kind:'bgm',volume:1,loop:true,offset:12.5,start:'cue',delay:0,carry:false,channels:[0,1,4]});
  assert.notEqual(c1.tracks[1].id,'b','duplicate track id renamed');assert.equal(c1.tracks[1].start,'manual','SFX defaults to manual');assert.equal(c1.tracks[1].delay,0);
- assert.deepEqual(c2.tracks,[{id:'bgm',mediaId:'a',kind:'bgm',volume:.4,loop:true,offset:0,start:'cue',delay:0,channels:[]}]);
+ assert.deepEqual(c2.tracks,[{id:'bgm',mediaId:'a',kind:'bgm',volume:.4,loop:true,offset:0,start:'cue',delay:0,carry:false,channels:[]}]);
  assert.equal(c2.blackBefore,1.23);assert.equal(c2.bgmMediaId,undefined);
  const plain=normalizeProject({...base,cues:[{id:'c',mediaId:'v'}]},'.').cues[0];
  assert.deepEqual([plain.tracks,plain.saturation,plain.brightness,plain.blackBefore],[[],100,100,0]);
@@ -101,4 +101,9 @@ test('PAN: viewport of a long layer video, PGM exclusion and saved view (v0.15)'
  assert.deepEqual(p.layers.map(l=>l.pgm),[true,true,true,false]);assert.deepEqual(p.output.panView,{width:5560,height:840});
  assert.deepEqual([p.outputs[0].fit,p.outputs[0].view],['pan',{width:5560,height:840}]);
  assert.equal(normalizeProject(base,'.').output.panView,null);
+});
+test('audio track "앞 큐에서 이어서" (carry) is kept (v0.15.2)',()=>{
+ const p=normalizeProject({schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'},{id:'a',path:'b.wav',kind:'audio'}],
+  cues:[{id:'c',mediaId:'v',tracks:[{id:'t1',mediaId:'a',carry:1},{id:'t2',mediaId:'a'}]}]},'.');
+ assert.deepEqual(p.cues[0].tracks.map(t=>t.carry),[true,false]);
 });

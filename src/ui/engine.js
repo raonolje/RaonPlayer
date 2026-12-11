@@ -34,6 +34,11 @@ function channelRouter(c,channels){
  }
  return {input,output:merger,disconnect(){for(const n of nodes)n.disconnect();}};
 }
+const TRACK_PARTS=['el','src','router','gain','media','started'];
+function swapTrackAudio(a,deckA,b,deckB){
+ for(const k of TRACK_PARTS)[a[k],b[k]]=[b[k],a[k]];
+ for(const [t,d] of [[a,deckA],[b,deckB]]){if(!t.gain)continue;t.gain.disconnect();t.gain.connect(d.ensureFader());d.wireTrack(t);if(t.el)t.el.loop=!!t.spec.loop;}
+}
 export class Deck {
  constructor(media,cue,outputFps=60,mediaFor=()=>null){
   this.media=media;this.cue={...cue,tracks:(cue.tracks||[]).map(t=>({...t}))};this.mediaFor=mediaFor;this.outputFps=outputFps;
@@ -90,8 +95,36 @@ export class Deck {
   const dt=this.lastTick==null?0:Math.min(.25,(now-this.lastTick)/1000);this.lastTick=now;this.playClock+=dt;
   for(const t of this.tracks.values())if(t.spec.start==='delay'&&!t.fired&&t.el&&this.playClock>=(t.spec.delay||0)){t.fired=true;this.startTrack(t);}
  }
+ // v0.15.2 "앞 큐에서 이어서": a track with carry takes over the still-playing
+ // element of the same file from an on-air deck (normally the cue it replaces),
+ // so the BGM runs on while only the picture changes. The audio parts are
+ // swapped, so the old deck keeps this deck's unused preload and disposes it.
+ // If that file was already started there but is stopped or ended, this cue
+ // does not restart it (it can still be played by hand).
+ adoptTracks(decks){
+  const moved=[];
+  for(const t of this.tracks.values()){
+   if(!t.spec.carry||!t.el)continue;
+   for(const d of decks){
+    if(!d||d===this||d.disposed)continue;
+    const o=[...d.tracks.values()].find(o=>o.el&&o.fired&&o.spec.mediaId===t.spec.mediaId&&!moved.some(m=>m.o===o));
+    if(!o)continue;
+    if(o.el.paused||o.el.ended){t.fired=true;moved.push({d,o,t,swapped:false});break;}
+    swapTrackAudio(t,this,o,d);t.fired=true;o.fired=false;
+    rampTo(t.gain.gain,t.spec.volume??1,.4);moved.push({d,o,t,swapped:true});break;
+   }
+  }
+  return moved;
+ }
+ // Undo adoptTracks (cue change cancelled): the BGM goes back to its deck.
+ returnTracks(moved){
+  for(const {d,o,t,swapped} of moved.reverse()){
+   t.fired=false;if(!swapped||d.disposed||this.disposed)continue;
+   swapTrackAudio(t,this,o,d);o.fired=true;if(o.gain)o.gain.gain.value=o.spec.volume??1;if(t.el&&!t.el.paused)t.el.pause();
+  }
+ }
  disposeTrack(t){const a=t.el;t.router?.disconnect();t.src?.disconnect();t.gain?.disconnect();t.el=null;if(a){a.pause();a.removeAttribute('src');a.load();}}
- tracksState(){return [...this.tracks.values()].map(t=>({id:t.spec.id,name:t.media?.name||'오디오',kind:t.spec.kind,start:t.spec.start,delay:t.spec.delay||0,loaded:!!t.el,playing:!!t.el&&!t.el.paused,ended:!!t.el?.ended,fired:!!t.fired,time:t.el?.currentTime||0,duration:Number.isFinite(t.el?.duration)?t.el.duration:0,volume:t.spec.volume??1,loop:!!t.spec.loop,channels:t.spec.channels||[]}));}
+ tracksState(){return [...this.tracks.values()].map(t=>({id:t.spec.id,name:t.media?.name||'오디오',kind:t.spec.kind,start:t.spec.start,delay:t.spec.delay||0,loaded:!!t.el,playing:!!t.el&&!t.el.paused,ended:!!t.el?.ended,fired:!!t.fired,time:t.el?.currentTime||0,duration:Number.isFinite(t.el?.duration)?t.el.duration:0,volume:t.spec.volume??1,loop:!!t.spec.loop,channels:t.spec.channels||[],carry:!!t.spec.carry}));}
  // Live edits from the operator apply without re-preparing: name, auto,
  // dissolve, colour and audio tracks (new files load in the background).
  updateCue(c){
@@ -360,6 +393,9 @@ export class PlaybackEngine {
   // Black dissolve before this cue: the picture (and its audio/BGM) on the
   // target layer fades to black while it keeps looping, then this cue cuts in.
   const outgoing=this.active[next.cue.layer],dissolve=Math.min(30,Math.max(0,Number(next.cue.blackBefore)||0));
+  // Carried BGM moves to the new cue first, so a black dissolve does not fade it.
+  const carried=next.adoptTracks([outgoing,...this.active.filter(d=>d&&d!==outgoing)]);
+  try{
   if(outgoing&&dissolve>0&&outgoing.fade>0){
    this.transition={layer:next.cue.layer,seconds:dissolve,started:Date.now(),cue:next.cue.id};outgoing.startFade(dissolve);
    try{
@@ -375,6 +411,7 @@ export class PlaybackEngine {
   const old=this.active[next.cue.layer];this.active[next.cue.layer]=next;this.prepared=null;this.running=true;
   // Release the old decoder only after the newly active deck has been rendered.
   if(old)(this.retired??=[]).push(old);return next;
+  }catch(e){next.returnTracks(carried);throw e;}
  }
  hold(){this.generation=(this.generation||0)+1;this.active.forEach(d=>d?.pause());this.prepared?.pause();for(const old of this.retired||[])old.pause();this.running=false;}
  nextPresentation(){return new Promise(resolve=>(this.presentationWaiters??=[]).push(resolve));}
