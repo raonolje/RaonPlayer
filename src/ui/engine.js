@@ -94,6 +94,8 @@ export class Deck {
   if(this.fadedOut)outF=0;
   return {inF,outF};
  }
+ // v0.15.4 per-cue zoom / position, added to the layer transform by the compositor.
+ get cueTransform(){const c=this.cue;return {x:Number(c.x)||0,y:Number(c.y)||0,zoom:Math.max(.1,Math.min(4,(Number(c.zoom)||100)/100))};}
  get edgeFade(){const {inF,outF}=this.fadeParts();return inF*outF;}
  // A carried BGM is already playing: no fade in. keepOnFade tracks ignore the fade out.
  trackFactor(t){const {inF,outF}=this.fadeParts();return (t.carried?1:inF)*(t.spec.keepOnFade?1:outF);}
@@ -157,7 +159,7 @@ export class Deck {
  // Live edits from the operator apply without re-preparing: name, auto,
  // dissolve, colour and audio tracks (new files load in the background).
  updateCue(c){
-  if(!c||c.id!==this.cue.id)return;for(const k of ['name','auto','blackBefore','saturation','brightness','volume','fadeIn','fadeOut'])this.cue[k]=c[k];
+  if(!c||c.id!==this.cue.id)return;for(const k of ['name','auto','blackBefore','saturation','brightness','volume','fadeIn','fadeOut','zoom','x','y'])this.cue[k]=c[k];
   this.cue.tracks=(c.tracks||[]).map(t=>({...t}));this.syncTracks(this.cue.tracks).catch(e=>this.onTrackError?.(e));
  }
  get fade(){return (this.fadeStart==null?1:Math.max(0,1-(performance.now()-this.fadeStart)/this.fadeDuration))*this.edgeFade;}
@@ -371,7 +373,7 @@ export class Compositor {
  render(decks,layers,master){
   const gl=this.gl;if(this.lost)throw new Error('GPU 컨텍스트가 중단되었습니다. 앱을 다시 실행해 주세요.');
   // Output workers pass plain frame records without a fade; treat as fully visible.
-  const fades=decks.map(d=>Number.isFinite(d?.fade)?d.fade:1),colors=decks.map(d=>[Number.isFinite(d?.saturation)?d.saturation:1,Number.isFinite(d?.brightness)?d.brightness:1]),config=JSON.stringify([master.width,master.height,layers,fades,colors]);
+  const fades=decks.map(d=>Number.isFinite(d?.fade)?d.fade:1),colors=decks.map(d=>[Number.isFinite(d?.saturation)?d.saturation:1,Number.isFinite(d?.brightness)?d.brightness:1]),transforms=decks.map(d=>d?.cueTransform||null),config=JSON.stringify([master.width,master.height,layers,fades,colors,transforms]);
   if(this.previousConfig===config&&this.previousDecks?.length===decks.length&&this.previousDecks.every((d,i)=>d===decks[i]&&this.previousKeys[i]===d?.renderKey))return;
   this.previousConfig=config;this.previousDecks=[...decks];this.previousKeys=decks.map(d=>d?.renderKey);this.revision=(this.revision||0)+1;
   gl.viewport(0,0,this.canvas.width,this.canvas.height);gl.clear(gl.COLOR_BUFFER_BIT);
@@ -399,7 +401,8 @@ export class Compositor {
    if(!rec.hasFrame)return;
    const W=master.width,H=master.height;let rw=W,rh=H;
    if(layer.w>0&&layer.h>0){rw=layer.w;rh=layer.h;}else if(layer.fit!=='stretch'){const scale=layer.fit==='cover'?Math.max(W/deck.width,H/deck.height):Math.min(W/deck.width,H/deck.height);rw=deck.width*scale;rh=deck.height*scale;}
-   gl.uniform4f(this.rect,layer.x*2/W,-layer.y*2/H,rw/W*layer.scale,rh/H*layer.scale);gl.uniform1f(this.opacity,opacity);gl.uniform1f(this.saturationU,Number.isFinite(deck.saturation)?deck.saturation:1);gl.uniform1f(this.brightnessU,Number.isFinite(deck.brightness)?deck.brightness:1);gl.uniform1f(this.planarUniform,deck.uploadPlanar?1:0);gl.uniform1f(this.alphaUniform,deck.uploadPlanar?.planes.length===4?1:0);for(let n=1;n<4;n++){gl.activeTexture(gl.TEXTURE0+n);gl.bindTexture(gl.TEXTURE_2D,rec.extraPlanes?.[n-1]||rec.tex);}gl.activeTexture(gl.TEXTURE0);const drawAt=performance.now();gl.drawArrays(gl.TRIANGLES,0,6);const ms=performance.now()-drawAt;this.metrics.maxDrawMs=Math.max(this.metrics.maxDrawMs,ms);if(ms>20){this.metrics.slowCalls.push({operation:'drawArrays',ms,at:drawAt});if(this.metrics.slowCalls.length>30)this.metrics.slowCalls.shift();}
+   const tf=transforms[i]||{x:0,y:0,zoom:1};
+   gl.uniform4f(this.rect,(layer.x+tf.x)*2/W,-(layer.y+tf.y)*2/H,rw/W*layer.scale*tf.zoom,rh/H*layer.scale*tf.zoom);gl.uniform1f(this.opacity,opacity);gl.uniform1f(this.saturationU,Number.isFinite(deck.saturation)?deck.saturation:1);gl.uniform1f(this.brightnessU,Number.isFinite(deck.brightness)?deck.brightness:1);gl.uniform1f(this.planarUniform,deck.uploadPlanar?1:0);gl.uniform1f(this.alphaUniform,deck.uploadPlanar?.planes.length===4?1:0);for(let n=1;n<4;n++){gl.activeTexture(gl.TEXTURE0+n);gl.bindTexture(gl.TEXTURE_2D,rec.extraPlanes?.[n-1]||rec.tex);}gl.activeTexture(gl.TEXTURE0);const drawAt=performance.now();gl.drawArrays(gl.TRIANGLES,0,6);const ms=performance.now()-drawAt;this.metrics.maxDrawMs=Math.max(this.metrics.maxDrawMs,ms);if(ms>20){this.metrics.slowCalls.push({operation:'drawArrays',ms,at:drawAt});if(this.metrics.slowCalls.length>30)this.metrics.slowCalls.shift();}
   });
  }
 }

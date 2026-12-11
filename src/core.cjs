@@ -49,6 +49,8 @@ function normalizeProject(input, baseDir) {
       saturation: Math.round(finite(c.saturation,0,200,100)), brightness: Math.round(finite(c.brightness,0,200,100)),
       // v0.15.3: volume of the video's own sound (%), fade in at GO / fade out at the end (or the 페이드 아웃 button), seconds.
       volume: Math.round(finite(c.volume,0,200,100)),
+      // v0.15.4: per-cue zoom (%) and position (px) on top of the layer's own position / size.
+      zoom: Math.round(finite(c.zoom,10,400,100)), x: Math.round(finite(c.x,-16384,16384,0)), y: Math.round(finite(c.y,-16384,16384,0)),
       fadeIn: Math.round(finite(c.fadeIn,0,MAX_DISSOLVE,0)*100)/100, fadeOut: Math.round(finite(c.fadeOut,0,MAX_DISSOLVE,0)*100)/100,
       // Seconds to dissolve the current picture on this cue's layer to black
       // before this cue starts (0 = cut).

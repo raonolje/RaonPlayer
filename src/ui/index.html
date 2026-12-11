@@ -102,9 +102,13 @@
      <div class="color-field"><span>명도 <input id="brightnessNum" class="num-box" type="number" min="0" max="200" step="1" value="100" disabled aria-label="명도 숫자 입력 (%)" title="0–200 · Enter">%</span><input id="cueBrightness" type="range" min="0" max="200" step="1" value="100" disabled aria-label="명도"></div>
      <button id="resetColor" class="small" disabled title="채도·명도를 100%로">색 초기화</button>
      <div class="color-field"><span>볼륨 <input id="volumeNum" class="num-box" type="number" min="0" max="200" step="1" value="100" disabled aria-label="영상 소리 볼륨 숫자 입력 (%)" title="이 큐 영상 자체 소리의 볼륨 0–200% · Enter (BGM 트랙 볼륨은 ♪ 오디오 트랙에서)">%</span><input id="cueVolume" type="range" min="0" max="200" step="1" value="100" disabled aria-label="영상 소리 볼륨"></div>
+     <div class="color-field zoom-field"><span>확대 <input id="zoomNum" class="num-box" type="number" min="10" max="400" step="1" value="100" disabled aria-label="큐 확대 숫자 입력 (%)" title="이 큐의 화면 확대 10–400% (레이어 크기 배율에 곱해짐) · Enter">%</span><input id="cueZoom" type="range" min="10" max="400" step="1" value="100" disabled aria-label="큐 확대"></div>
+     <div class="cue-pos"><label title="이 큐만 가로로 옮기기 (px, 오른쪽 +). 레이어 위치에 더해집니다">X · px<input id="cueX" type="number" min="-16384" max="16384" step="1" value="0" disabled></label><label title="이 큐만 세로로 옮기기 (px, 아래 +)">Y · px<input id="cueY" type="number" min="-16384" max="16384" step="1" value="0" disabled></label><button id="resetTransform" class="small" disabled title="확대 100%, 위치 0으로">확대·위치 초기화</button></div>
+     <div class="cue-fades">
      <label title="GO하면 블랙에서 서서히 밝아지며 시작합니다(영상 소리·BGM도 함께 커짐, 앞 큐에서 이어진 BGM은 그대로). 0 = 바로">페이드 인 · 초<input id="cueFadeIn" type="number" min="0" max="30" step="0.1" disabled></label>
      <label title="한 번 재생: 영상 끝에서 블랙으로 사라지고 멈춥니다. 반복 영상: '페이드 아웃' 버튼(F)을 누르면 이 시간 동안 사라지고 멈춥니다(0이면 버튼은 2초). BGM 트랙에 '페이드 아웃 후에도 계속'을 켜면 암전 중에도 BGM이 흐릅니다">페이드 아웃 · 초<input id="cueFadeOut" type="number" min="0" max="30" step="0.1" disabled></label>
      <label title="이 큐를 GO하면 같은 레이어의 현재 영상을 지정 시간 동안 블랙으로 디졸브한 뒤 바로 이 큐로 바꿉니다. 0 = 바로 전환">전환 디졸브 · 초<input id="cueBlackBefore" type="number" min="0" max="30" step="0.1" disabled></label>
+     </div>
     </div>
    </div>
    <div id="trackPanel" class="track-panel"></div>

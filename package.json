@@ -1,7 +1,7 @@
 {
   "name": "raon-local-player",
   "productName": "Raon Local Player",
-  "version": "0.15.3",
+  "version": "0.15.4",
   "description": "Offline multi-layer video cue player",
   "private": true,
   "type": "module",
@@ -26,7 +26,8 @@
     "test:pan": "node tests/pan.e2e.mjs",
     "test:carry": "node tests/bgm-carry.e2e.mjs",
     "test:fade": "node tests/fade.e2e.mjs",
-    "test:batch": "node tests/media-batch.e2e.mjs"
+    "test:batch": "node tests/media-batch.e2e.mjs",
+    "test:transform": "node tests/cue-transform.e2e.mjs"
   },
   "devDependencies": {
     "@electron/packager": "19.0.1",

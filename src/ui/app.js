@@ -6,7 +6,7 @@ const sources=[['pgm','PGM'],['pvw','PVW'],['layer0','레이어 01'],['layer1','
 const fmt=(value=0)=>{const n=Math.max(0,Number(value)||0);return `${String(Math.floor(n/60)).padStart(2,'0')}:${(n%60).toFixed(3).padStart(6,'0')}`;};
 const sourceLabel=key=>sources.find(([s])=>s===key)?.[1]||'10뷰 격자';
 const uuid=()=>crypto.randomUUID();
-const EXTRA_FIELDS=['cueSaturation','cueBrightness','saturationNum','brightnessNum','cueBlackBefore','cueVolume','volumeNum','cueFadeIn','cueFadeOut'];
+const EXTRA_FIELDS=['cueSaturation','cueBrightness','saturationNum','brightnessNum','cueBlackBefore','cueVolume','volumeNum','cueFadeIn','cueFadeOut','cueZoom','zoomNum','cueX','cueY','resetTransform'];
 const CHANNELS=['L','R','C','LFE','SL','SR'];
 const MODE_LABEL={once:'한 번',full:'전체 반복',loop:'구간 반복',pingpong:'핑퐁 ↔'};
 const START_LABEL={cue:'큐와 함께',manual:'수동',delay:'지연'};
@@ -114,7 +114,7 @@ async function init(){
    const missing=mediaById(c.mediaId)?.missing,ready=engine.prepared?.cue.id===c.id;
    const label=missing?'MISSING':onAir&&!(next&&ready)?'ON AIR':ready?'NEXT · READY':next?'NEXT':c.mode==='pingpong'&&!c.playbackMediaId?'FILE':'STANDBY';
    const colored=(c.saturation??100)!==100||(c.brightness??100)!==100,tracks=c.tracks?.length||0;
-   const modeLabel=(c.blackBefore>0?`■${c.blackBefore}s → `:'')+(c.fadeIn>0?`◑${c.fadeIn}s `:'')+(MODE_LABEL[c.mode]||c.mode)+(c.fadeOut>0?` ◐${c.fadeOut}s`:'')+(tracks?` · ♪${tracks}`:'')+(colored?' · 색':'')+((c.volume??100)!==100?` · 🔊${c.volume}%`:'');
+   const modeLabel=(c.blackBefore>0?`■${c.blackBefore}s → `:'')+(c.fadeIn>0?`◑${c.fadeIn}s `:'')+(MODE_LABEL[c.mode]||c.mode)+(c.fadeOut>0?` ◐${c.fadeOut}s`:'')+(tracks?` · ♪${tracks}`:'')+(colored?' · 색':'')+((c.volume??100)!==100?` · 🔊${c.volume}%`:'')+((c.zoom??100)!==100||c.x||c.y?` · ⤢${c.zoom??100}%`:'');
    const range=c.mode==='full'?'전체':`${fmt(c.in)} → ${fmt(c.out)}`;
    const values=[String(i+1).padStart(2,'0'),c.name,c.note||'','L'+(c.layer+1),range,(c.auto?'⤵ ':'')+modeLabel,label];
    values.forEach((v,index)=>{const td=row.children[index];if(td.textContent!==v)td.textContent=v;if(index===2&&td.title!==v)td.title=v;if(index===6){const cls=label==='NEXT · READY'?'ready':label==='MISSING'?'error':label==='ON AIR'?'onair-label':'';if(td.className!==cls)td.className=cls;}});
@@ -129,15 +129,16 @@ async function init(){
   $('prepareLoop').disabled=!c||blocked||c.mode!=='pingpong'||!!c.playbackMediaId||!environment.ffmpeg;$('prepareLoop').hidden=!c||c.mode!=='pingpong';
   for(const id of ['duplicateCue','moveTop','moveUp','moveDown','moveBottom','moveTo','deleteCue'])$(id).disabled=!c||blocked;
   renderNext();renderMarks();
-  if(!c){$('cueBlackBefore').value='';$('cueFadeIn').value='';$('cueFadeOut').value='';showVolume(100);$('cueNote').value='';$('trackCount').textContent='0';showColor(100,100);return;}
+  if(!c){$('cueBlackBefore').value='';$('cueFadeIn').value='';$('cueFadeOut').value='';showVolume(100);showTransform({});$('cueNote').value='';$('trackCount').textContent='0';showColor(100,100);return;}
   $('cueName').value=c.name;$('cueLayer').value=String(c.layer);$('cueIn').value=c.in;$('cueOut').value=c.out;$('cueMode').value=c.mode;$('cueAuto').checked=c.auto;$('cueNote').value=c.note||'';
   // Arrow keys in IN/OUT step one frame of the clip.
   {const fps=mediaById(c.mediaId)?.fps||0,step=fps>0?String(Math.round(1e6/fps)/1e6):'0.001';$('cueIn').step=step;$('cueOut').step=step;$('frameHint').textContent=fps>0?`${Math.round(fps*1000)/1000}fps · ↑↓ 1프레임`:'';}
   for(const id of ['cueIn','cueOut'])$(id).disabled=c.mode==='full'||blocked;
-  $('cueBlackBefore').value=c.blackBefore||0;$('cueFadeIn').value=c.fadeIn||0;$('cueFadeOut').value=c.fadeOut||0;showVolume(c.volume??100);$('trackCount').textContent=String(c.tracks?.length||0);showColor(c.saturation??100,c.brightness??100);
+  $('cueBlackBefore').value=c.blackBefore||0;$('cueFadeIn').value=c.fadeIn||0;$('cueFadeOut').value=c.fadeOut||0;showVolume(c.volume??100);showTransform(c);$('trackCount').textContent=String(c.tracks?.length||0);showColor(c.saturation??100,c.brightness??100);
   $('selectedName').textContent=c.name;$('cacheState').textContent=c.mode==='pingpong'?(c.playbackMediaId?'핑퐁 파일 준비됨 · 영상 전용 (오디오는 트랙으로)':'핑퐁 파일을 먼저 생성하세요'):c.mode==='full'?'영상 처음부터 끝까지 반복합니다':c.mode==='loop'?'IN→OUT 구간을 반복합니다':'구간 편집은 다음 GO에 반영됩니다';
   if($('tracksDialog').open)renderTrackRows();
  }
+ function showTransform(c){const z=c.zoom??100;$('cueZoom').value=z;for(const [id,v] of [['zoomNum',z],['cueX',c.x||0],['cueY',c.y||0]])if(document.activeElement!==$(id))$(id).value=v;}
  function showVolume(v){$('cueVolume').value=v;if(document.activeElement!==$('volumeNum'))$('volumeNum').value=v;}
  function showColor(s,b){$('cueSaturation').value=s;$('cueBrightness').value=b;for(const [id,v] of [['saturationNum',s],['brightnessNum',b]])if(document.activeElement!==$(id))$(id).value=v;}
  // Scroll only the cue list itself to show the NEXT row (scrollIntoView moved the whole screen too).
@@ -415,6 +416,13 @@ async function init(){
   $('cueVolume').oninput=()=>setVolume($('cueVolume').value);
   $('volumeNum').oninput=()=>{if($('volumeNum').value!==''&&Number.isFinite(Number($('volumeNum').value)))setVolume($('volumeNum').value);};$('volumeNum').onchange=()=>{setVolume($('volumeNum').value===''?100:$('volumeNum').value);$('volumeNum').value=selected()?.volume??100;};
   $('volumeNum').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('volumeNum').blur();}else if(e.key==='Escape'){e.preventDefault();$('volumeNum').value=selected()?.volume??100;$('volumeNum').blur();}};}
+ // 큐별 확대·위치 (v0.15.4): PVW while editing, live on air too.
+ {const setT=(key,v,min,max)=>{const c=selected();if(!c||editBlocked()){inspector();return;}c[key]=Math.max(min,Math.min(max,Math.round(Number(v)||0)));showTransform(c);mark();renderQueue();};
+  $('cueZoom').oninput=()=>setT('zoom',$('cueZoom').value,10,400);
+  $('zoomNum').oninput=()=>{const v=$('zoomNum').value;if(v!==''&&Number.isFinite(Number(v))&&Number(v)>=10)setT('zoom',v,10,400);};$('zoomNum').onchange=()=>{setT('zoom',$('zoomNum').value===''?100:$('zoomNum').value,10,400);$('zoomNum').value=selected()?.zoom??100;};
+  for(const [id,key] of [['cueX','x'],['cueY','y']]){$(id).oninput=()=>{const v=$(id).value;if(v!==''&&v!=='-'&&Number.isFinite(Number(v)))setT(key,v,-16384,16384);};$(id).onchange=()=>{setT(key,$(id).value===''?0:$(id).value,-16384,16384);$(id).value=selected()?.[key]||0;};}
+  for(const id of ['zoomNum','cueX','cueY'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$(id).blur();}});
+  $('resetTransform').onclick=()=>{const c=selected();if(!c||editBlocked())return;c.zoom=100;c.x=0;c.y=0;showTransform(c);mark();renderQueue();};}
  $('resetColor').onclick=()=>{const c=selected();if(!c||editBlocked())return;c.saturation=100;c.brightness=100;showColor(100,100);mark();renderQueue();};
  // ---- audio track editor ----
  const commitTracks=(rerender=false)=>{mark();renderQueue();$('trackCount').textContent=String(selected()?.tracks?.length||0);if(rerender)renderTrackRows();};

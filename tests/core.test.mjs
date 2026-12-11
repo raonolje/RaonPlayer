@@ -113,3 +113,7 @@ test('cue volume, fade in / fade out and keepOnFade are validated (v0.15.3)',()=
  assert.deepEqual([p.cues[0].volume,p.cues[0].fadeIn,p.cues[0].fadeOut,p.cues[0].tracks[0].keepOnFade],[200,1.23,30,true]);
  assert.deepEqual([p.cues[1].volume,p.cues[1].fadeIn,p.cues[1].fadeOut],[100,0,0]);
 });
+test('per-cue zoom and position are validated (v0.15.4)',()=>{
+ const p=normalizeProject({schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'}],cues:[{id:'c',mediaId:'v',zoom:999,x:12.6,y:-99999},{id:'d',mediaId:'v'}]},'.');
+ assert.deepEqual([p.cues[0].zoom,p.cues[0].x,p.cues[0].y],[400,13,-16384]);assert.deepEqual([p.cues[1].zoom,p.cues[1].x,p.cues[1].y],[100,0,0]);
+});

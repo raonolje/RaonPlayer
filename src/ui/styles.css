@@ -292,3 +292,8 @@ kbd{display:inline-block;border:1px solid #3b5c71;border-bottom-width:2px;border
 .media-item>strong{padding-right:22px;display:block}
 .media-item.picked{border-color:var(--cyan);background:#0f2c3d}
 .move-to{width:46px;padding:3px 5px}
+
+/* v0.15.4 per-cue zoom / position */
+.cue-pos{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}.cue-pos label{width:90px}.cue-pos input{width:100%}
+.cue-extra .zoom-field{grid-column:1/3}.cue-extra .cue-pos{grid-column:3/-1}
+.cue-fades{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.cue-fades label{min-width:0}.cue-fades input{width:100%}
