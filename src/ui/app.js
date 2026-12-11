@@ -689,7 +689,7 @@ async function init(){
  $('refreshAudio').onclick=action(renderAudioDevices);
  $('audioTest').onclick=action(async()=>{$('audioTest').disabled=true;try{await engine.command('audioTest');}finally{$('audioTest').disabled=false;}});
  engine.onAudioTest=d=>{if(d.done){status('5.1 채널 테스트 완료 · L → R → C → LFE → SL → SR 순서로 들렸는지 확인하세요.');return;}status(`채널 테스트 ${d.channel+1}/6 · ${d.name}${d.outputChannels<6?` · ⚠ 현재 ${d.outputChannels}채널 출력이라 다운믹스됩니다`:''}`);};
- $('toolsStatus').textContent=environment.ffmpeg?'FFmpeg 연결됨':'FFmpeg 없음 · 기본 재생 가능';
+ $('toolsStatus').textContent=environment.ffmpeg?(environment.ffmpegSource==='bundled'?'FFmpeg 내장 · 연결됨':'FFmpeg 연결됨'):'FFmpeg 없음 · 기본 재생 가능';
  renderLibrary();renderQueue();renderLayers();renderSettings();inspector();renderHold();renderOutputsSaved();applyShowMode();
  status('준비 완료 · 레이어 01 영상 소리는 켜져 있고, 02–04는 음소거로 시작합니다. 오른쪽 레이어 패널에서 바꿀 수 있습니다.');
 }

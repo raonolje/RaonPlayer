@@ -38,9 +38,13 @@ const mime={'.svg':'image/svg+xml','.html':'text/html; charset=utf-8','.css':'te
 const AUDIO_EXT=['.wav','.mp3','.m4a','.aac','.flac','.ogg','.opus'];
 const csp="default-src 'self'; script-src 'self'; style-src 'self'; media-src media: blob:; img-src 'self' media: data: blob:; connect-src 'self' media:; object-src 'none'; frame-src 'none'; base-uri 'none'";
 async function atomicWrite(file,text){const temp=file+'.'+randomUUID()+'.tmp';try{await fsp.writeFile(temp,text,'utf8');await fsp.rename(temp,file);}finally{await fsp.rm(temp,{force:true}).catch(()=>{});}}
+// FFmpeg shipped with the portable build (resources/ffmpeg) comes first, so a show PC needs no install;
+// then an override, C:/ffmpeg/bin and PATH (dev machines).
+const bundledTool=name=>process.resourcesPath?path.join(process.resourcesPath,'ffmpeg',name+'.exe'):null;
+let ffmpegSource=null;
 async function findTool(name){
-  const options=[process.env[name.toUpperCase()+'_PATH'],`C:/ffmpeg/bin/${name}.exe`,name].filter(Boolean);
-  for(const candidate of options){try {await run(candidate,['-version'],15000);return candidate;}catch{}}
+  const bundled=bundledTool(name),options=[process.env[name.toUpperCase()+'_PATH'],bundled&&fs.existsSync(bundled)?bundled:null,`C:/ffmpeg/bin/${name}.exe`,name].filter(Boolean);
+  for(const candidate of options){try {await run(candidate,['-version'],15000);if(name==='ffmpeg')ffmpegSource=candidate===bundled?'bundled':'system';return candidate;}catch{}}
   return null;
 }
 function run(bin,args,timeout=30000,jobId=null){return new Promise((resolve,reject)=>{
@@ -156,7 +160,7 @@ if(singleInstance)app.whenReady().then(async()=>{
  bind('engine-command',async(method,payload)=>{const startup=await engineReady;if(startup?.error)throw new Error(startup.error);if(engineHost.isDestroyed()||engineHost.webContents.isCrashed())throw new Error('재생 프로세스가 중단되었습니다. 앱을 다시 실행하세요.');return new Promise((resolve,reject)=>{const id=randomUUID(),timer=setTimeout(()=>{engineRequests.delete(id);reject(new Error('재생 명령 응답 시간이 초과되었습니다.'));},120000);engineRequests.set(id,{resolve,reject,timer});engineHost.webContents.send('engine-command',{id,method,payload});});});
  engineHost.webContents.on('render-process-gone',(_,details)=>{for(const r of engineRequests.values()){clearTimeout(r.timer);r.reject(new Error('재생 프로세스 중단: '+details.reason));}engineRequests.clear();if(!main.isDestroyed())main.webContents.send('engine-event',{event:'error',data:'재생 프로세스가 중단되었습니다. 앱을 다시 실행하세요.'});});
  main.on('close',()=>{closing=true;for(const r of engineRequests.values()){clearTimeout(r.timer);r.reject(new Error('앱 종료'));}engineRequests.clear();for(const w of BrowserWindow.getAllWindows())if(w!==main&&w!==engineHost){w.destroy();}if(engineHost&&!engineHost.isDestroyed()){engineHost.destroy();}for(const child of jobs.values())child.kill();});
- bind('environment',()=>({ffmpeg:!!ffmpeg,ffprobe:!!ffprobe,version:app.getVersion(),enginePriorityError,cacheDir:path.join(app.getPath('userData'),'loop-cache'),displays:screen.getAllDisplays().map(d=>({id:d.id,label:d.label||`Display ${d.id}`,bounds:d.bounds,scaleFactor:d.scaleFactor,primary:d.id===screen.getPrimaryDisplay().id})),gpu:app.getGPUFeatureStatus()}));
+ bind('environment',()=>({ffmpeg:!!ffmpeg,ffprobe:!!ffprobe,ffmpegSource,version:app.getVersion(),enginePriorityError,cacheDir:path.join(app.getPath('userData'),'loop-cache'),displays:screen.getAllDisplays().map(d=>({id:d.id,label:d.label||`Display ${d.id}`,bounds:d.bounds,scaleFactor:d.scaleFactor,primary:d.id===screen.getPrimaryDisplay().id})),gpu:app.getGPUFeatureStatus()}));
  // Windowed outputs open at the video's own size (scaled down to fit the
  // monitor's work area), centred, like an ordinary player. Fullscreen covers the
  // monitor; the output page letterboxes with black when the aspect differs.
