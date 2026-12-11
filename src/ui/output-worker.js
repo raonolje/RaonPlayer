@@ -1,5 +1,5 @@
 import {Compositor} from './engine.js';
-import {outputFitLayer} from './output-fit.js';
+import {outputFitLayer,panLayer} from './output-fit.js';
 let canvas,compositor,generation=0,queue=Promise.resolve();const decks=new Map();
 const close=images=>{for(const image of Object.values(images||{}))image?.close();};
 async function render(d){
@@ -22,10 +22,10 @@ async function render(d){
    if(d.generation!==generation)return;
    Object.assign(deck,{element:frame,renderSource:frame,renderKey:d.sourceKeys[key],width:frame.displayWidth,height:frame.displayHeight,uploadPlanar});
   }
-  const views=d.source==='multiview'?d.views:[d.source],active=views.map(key=>d.images[key]?decks.get(key):null),layers=active.map((deck,i)=>{
+  const views=d.source==='multiview'?d.views:[d.source],active=views.map(key=>d.images[key]||d.reuse?.includes(key)?decks.get(key)||null:null),layers=active.map((deck,i)=>{
    if(!deck)return {enabled:false,opacity:0,fit:'contain',scale:1,x:0,y:0};
    // Single source: map the canvas onto the window with the chosen output fit (LED processor mapping).
-   if(d.source!=='multiview')return outputFitLayer(deck,{width:d.width,height:d.height},d.fit);
+   if(d.source!=='multiview')return d.fit==='pan'&&d.source.startsWith('layer')?panLayer(deck,{width:d.width,height:d.height},{x:d.pan?.x,view:d.view}):outputFitLayer(deck,{width:d.width,height:d.height},d.fit);
    const r=d.rects[i],whole=Math.min(d.width/deck.width,d.height/deck.height),fit=Math.min(r.width/deck.width,r.height/deck.height);
    return {enabled:true,opacity:1,fit:'contain',scale:fit/whole,x:r.x+r.width/2-d.width/2,y:r.y+r.height/2-d.height/2};
   });

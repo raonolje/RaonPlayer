@@ -336,7 +336,7 @@ export class Compositor {
    }
    if(!rec.hasFrame)return;
    const W=master.width,H=master.height;let rw=W,rh=H;
-   if(layer.fit!=='stretch'){const scale=layer.fit==='cover'?Math.max(W/deck.width,H/deck.height):Math.min(W/deck.width,H/deck.height);rw=deck.width*scale;rh=deck.height*scale;}
+   if(layer.w>0&&layer.h>0){rw=layer.w;rh=layer.h;}else if(layer.fit!=='stretch'){const scale=layer.fit==='cover'?Math.max(W/deck.width,H/deck.height):Math.min(W/deck.width,H/deck.height);rw=deck.width*scale;rh=deck.height*scale;}
    gl.uniform4f(this.rect,layer.x*2/W,-layer.y*2/H,rw/W*layer.scale,rh/H*layer.scale);gl.uniform1f(this.opacity,opacity);gl.uniform1f(this.saturationU,Number.isFinite(deck.saturation)?deck.saturation:1);gl.uniform1f(this.brightnessU,Number.isFinite(deck.brightness)?deck.brightness:1);gl.uniform1f(this.planarUniform,deck.uploadPlanar?1:0);gl.uniform1f(this.alphaUniform,deck.uploadPlanar?.planes.length===4?1:0);for(let n=1;n<4;n++){gl.activeTexture(gl.TEXTURE0+n);gl.bindTexture(gl.TEXTURE_2D,rec.extraPlanes?.[n-1]||rec.tex);}gl.activeTexture(gl.TEXTURE0);const drawAt=performance.now();gl.drawArrays(gl.TRIANGLES,0,6);const ms=performance.now()-drawAt;this.metrics.maxDrawMs=Math.max(this.metrics.maxDrawMs,ms);if(ms>20){this.metrics.slowCalls.push({operation:'drawArrays',ms,at:drawAt});if(this.metrics.slowCalls.length>30)this.metrics.slowCalls.shift();}
   });
  }
@@ -385,7 +385,7 @@ export class PlaybackEngine {
  // occupied. Overlays on upper layers keep the current canvas. Output windows
  // letterbox the canvas, so a fullscreen output with another aspect gets black bars.
  canvasFor(deck){
-  if(!this.output.auto||!deck||this.active.slice(0,deck.cue.layer).some(Boolean))return null;
+  if(!this.output.auto||!deck||this.layers[deck.cue.layer]?.pgm===false||this.active.slice(0,deck.cue.layer).some(Boolean))return null;
   const w=Math.round(deck.width),h=Math.round(deck.height);if(!(w>=16&&h>=16))return null;
   const s=Math.min(1,(this.pgm.maxTexture||16384)/w,(this.pgm.maxTexture||16384)/h);
   return {width:Math.max(64,Math.round(w*s)),height:Math.max(64,Math.round(h*s))};
@@ -409,12 +409,14 @@ export class PlaybackEngine {
   else{
   try{
    this.active.forEach(d=>{if(d?.tick(now))this.onEnd(d);});
-   const master=this.canvas;this.pgm.render(this.active,this.layers,master);
+   // A layer with pgm:false (v0.15) plays only into its own layer output window (PAN).
+   const pgmLayers=this.layers.some(l=>l?.pgm===false)?this.layers.map(l=>l?.pgm===false?{...l,enabled:false}:l):this.layers;
+   const master=this.canvas;this.pgm.render(this.active,pgmLayers,master);
    const preview=[...this.active];if(this.prepared)preview[this.prepared.cue.layer]=this.prepared;
    // PVW shows the canvas the prepared cue will produce on GO.
    const pvwMaster=(this.prepared&&this.canvasFor(this.prepared))||master,pvwHeight=Math.max(64,Math.round(960*pvwMaster.height/pvwMaster.width));
    if(this.pvw.canvas.width!==960||this.pvw.canvas.height!==pvwHeight){this.pvw.canvas.width=960;this.pvw.canvas.height=pvwHeight;this.pvw.previousConfig=null;}
-   this.pvw.render(this.prepared?preview:[],this.layers,pvwMaster);
+   this.pvw.render(this.prepared?preview:[],pgmLayers,pvwMaster);
    this.disposeRetired();this.afterPresent?.();
    this.frames++;if(now-this.fpsAt>=1000){this.fps=this.frames*1000/(now-this.fpsAt);this.frames=0;this.fpsAt=now;}
   }catch(e){this.onError(e);this.hold();}

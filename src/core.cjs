@@ -55,15 +55,17 @@ function normalizeProject(input, baseDir) {
   });
   const layers = Array.from({length:4},(_,i) => {
     const l = input.layers?.[i] || {};
-    return { opacity: finite(l.opacity,0,1,1), x:finite(l.x,-16384,16384,0), y:finite(l.y,-16384,16384,0), scale:finite(l.scale,0.05,4,1), fit:['contain','cover','stretch'].includes(l.fit)?l.fit:'contain', mute:l.mute!==false, enabled:l.enabled!==false };
+    return { opacity: finite(l.opacity,0,1,1), x:finite(l.x,-16384,16384,0), y:finite(l.y,-16384,16384,0), scale:finite(l.scale,0.05,4,1), fit:['contain','cover','stretch'].includes(l.fit)?l.fit:'contain', mute:l.mute!==false, enabled:l.enabled!==false, pgm:l.pgm!==false };
   });
   // auto (default): canvas follows the on-air video's native size.
   const output = { width:Math.round(finite(input.output?.width,64,MAX_CANVAS,1920)),height:Math.round(finite(input.output?.height,64,MAX_CANVAS,1080)),fps:input.output?.fps===30?30:60,auto:input.output?.auto!==false,
     // How standalone outputs map the canvas onto their window/monitor (LED processor input).
-    fit:['contain','contain-topleft','stretch','cover'].includes(input.output?.fit)?input.output.fit:'contain' };
+    fit:['contain','contain-topleft','stretch','cover','pan'].includes(input.output?.fit)?input.output.fit:'contain',
+    // PAN windows (v0.15): visible area = the show's size (e.g. 5560×840); null = current canvas.
+    panView:input.output?.panView&&Number(input.output.panView.width)>=16&&Number(input.output.panView.height)>=16?{width:Math.min(65536,Math.round(Number(input.output.panView.width))),height:Math.min(65536,Math.round(Number(input.output.panView.height)))}:null };
   const allowed=['pgm','pvw','layer0','layer1','layer2','layer3'];
   // Standalone output windows to reopen with "출력 복원" (v0.14): source, monitor, fullscreen, fit.
-  const outputs=(Array.isArray(input.outputs)?input.outputs:[]).slice(0,10).filter(o=>o&&[...allowed,'multiview'].includes(o.source)).map(o=>({source:o.source,fullscreen:!!o.fullscreen,fit:['contain','contain-topleft','stretch','cover'].includes(o.fit)?o.fit:'contain',
+  const outputs=(Array.isArray(input.outputs)?input.outputs:[]).slice(0,10).filter(o=>o&&[...allowed,'multiview'].includes(o.source)).map(o=>({source:o.source,fullscreen:!!o.fullscreen,fit:['contain','contain-topleft','stretch','cover','pan'].includes(o.fit)?o.fit:'contain',view:o.view&&Number(o.view.width)>=16&&Number(o.view.height)>=16?{width:Math.min(65536,Math.round(Number(o.view.width))),height:Math.min(65536,Math.round(Number(o.view.height)))}:null,
     display:o.display&&typeof o.display==='object'?{id:String(o.display.id??'').slice(0,40),x:Math.round(finite(o.display.x,-65536,65536,0)),y:Math.round(finite(o.display.y,-65536,65536,0)),width:Math.round(finite(o.display.width,1,65536,1920)),height:Math.round(finite(o.display.height,1,65536,1080)),index:Math.round(finite(o.display.index,0,15,0))}:null}));
   const views=Array.from({length:MAX_VIEWS},(_,i)=>allowed.includes(input.views?.[i])?input.views[i]:(i===0?'pgm':i===1?'pvw':`layer${(i-2)%4}`));
   return { schema:'raon-player/1',name:String(input.name||'새 공연').slice(0,100),media,cues,layers,output,outputs,views };

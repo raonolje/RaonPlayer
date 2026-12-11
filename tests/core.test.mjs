@@ -82,7 +82,23 @@ test('cue memos and saved output windows are normalized (v0.14)',()=>{
  const base={schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'}]};
  const p=normalizeProject({...base,cues:[{id:'c',mediaId:'v',note:'배우 퇴장\n후 GO'+'x'.repeat(400)}],outputs:[{source:'pgm',fullscreen:1,fit:'stretch',display:{id:123,x:2560,y:0,width:5400,height:1080,index:1}},{source:'bogus'},{source:'multiview',fit:'weird'}]},'.');
  assert.equal(p.cues[0].note.startsWith('배우 퇴장 후 GO'),true);assert.equal(p.cues[0].note.length,300);
- assert.equal(p.outputs.length,2);assert.deepEqual(p.outputs[0],{source:'pgm',fullscreen:true,fit:'stretch',display:{id:'123',x:2560,y:0,width:5400,height:1080,index:1}});
+ assert.equal(p.outputs.length,2);assert.deepEqual(p.outputs[0],{source:'pgm',fullscreen:true,fit:'stretch',view:null,display:{id:'123',x:2560,y:0,width:5400,height:1080,index:1}});
  assert.deepEqual([p.outputs[1].fit,p.outputs[1].display],['contain',null]);
  assert.deepEqual(normalizeProject({...base,cues:[]},'.').outputs,[]);
+});
+test('PAN: viewport of a long layer video, PGM exclusion and saved view (v0.15)',async()=>{
+ const {panLayer,panFraction}=await import('../src/ui/output-fit.js');
+ // 10000×840 video, show 5560×840, fullscreen window 5400×1080 (LED processor input).
+ const src={width:10000,height:840},view={width:5560,height:840},dst={width:5400,height:1080};
+ assert.ok(Math.abs(panFraction(src,view)-0.556)<1e-9);
+ const left=panLayer(src,dst,{x:0,view}),right=panLayer(src,dst,{x:1,view});
+ assert.equal(left.h,1080);assert.ok(Math.abs(left.w-5400/0.556)<1e-6);
+ // Left edge of the video at the window's left edge; right edge at the window's right edge.
+ assert.ok(Math.abs((left.x-left.w/2+dst.width/2))<1e-6);assert.ok(Math.abs((right.x+right.w/2+dst.width/2)-dst.width)<1e-6);
+ assert.deepEqual(panLayer({width:4000,height:840},dst,{x:.5,view}).w,5400);// narrower than the view: whole video, no movement
+ const base={schema:'raon-player/1',media:[{id:'v',path:'a.mp4',kind:'video'}],cues:[]};
+ const p=normalizeProject({...base,layers:[{},{},{},{pgm:false}],output:{panView:{width:5560,height:840}},outputs:[{source:'layer3',fit:'pan',view:{width:5560,height:840}}]},'.');
+ assert.deepEqual(p.layers.map(l=>l.pgm),[true,true,true,false]);assert.deepEqual(p.output.panView,{width:5560,height:840});
+ assert.deepEqual([p.outputs[0].fit,p.outputs[0].view],['pan',{width:5560,height:840}]);
+ assert.equal(normalizeProject(base,'.').output.panView,null);
 });

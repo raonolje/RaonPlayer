@@ -54,6 +54,20 @@
     <button id="black" class="danger" title="두 번 눌러야 BLACK (B 두 번)">BLACK</button>
     <button id="lock" title="출력 잠금: GO·BLACK·레이어 조작과 큐 편집을 막습니다 (L)">출력 잠금 꺼짐</button>
    </div>
+   <section id="panPanel" class="pan-panel" hidden aria-label="PAN 좌우 이동">
+    <div class="pan-head"><strong>PAN 좌우 이동<span id="panTitle"></span></strong><span id="panPos" class="pan-pos">—</span><span id="panPgmWarn" class="pan-warn" hidden>이 레이어가 PGM에도 합성되고 있습니다 <button id="panPgmOff" class="small">PGM에서 빼기</button></span></div>
+    <div id="panStrip" class="pan-strip" title="끌어서 이동 (Shift = 정밀) · 휠 = 조금씩 (Shift = 아주 조금)"><canvas id="panThumb" width="1600" height="134"></canvas><div id="panFrame" class="pan-frame"><span></span></div></div>
+    <div class="pan-controls">
+     <button id="panHome" class="small" title="왼쪽 끝으로 (빠르게 미끄러짐)">⏮ 왼쪽 끝</button>
+     <button id="panLeft" class="small" title="설정한 속도로 왼쪽 끝까지 이동">◀ 왼쪽으로</button>
+     <button id="panStop" class="small" title="이동 멈춤">■ 멈춤</button>
+     <button id="panRight" class="small accent" title="설정한 속도로 오른쪽 끝까지 이동">오른쪽으로 ▶</button>
+     <button id="panEnd" class="small" title="오른쪽 끝으로 (빠르게 미끄러짐)">오른쪽 끝 ⏭</button>
+     <span class="pan-speed">끝에서 끝까지 <input id="panSeconds" class="num-box" type="number" min="1" max="600" step="1" value="30" aria-label="왼쪽 끝에서 오른쪽 끝까지 걸리는 시간 (초)" title="버튼·방향키 이동 속도: 왼쪽 끝 → 오른쪽 끝 걸리는 시간 (이동 중에도 바꾸면 바로 반영)">초</span>
+     <label class="pan-smooth">부드럽게<select id="panSmooth" title="손 떨림·멈출 때를 얼마나 부드럽게 할지"><option value="0">없음</option><option value="0.08">약</option><option value="0.15" selected>보통</option><option value="0.35">강</option></select></label>
+     <span class="pan-keys"><kbd>←</kbd> <kbd>→</kbd> 누르는 동안 이동 · <kbd>Shift</kbd> 3배</span>
+    </div>
+   </section>
    <div class="queue-title">
     <h2>공연 큐 <span id="cueCount">0</span></h2>
     <div class="edit-only">
@@ -115,6 +129,7 @@
     <div class="alias-row"><label>이 모니터 이름 (이 PC에만 저장)<input id="displayAlias" maxlength="40" placeholder="예: LED, 무대 모니터"></label><button id="saveAlias" class="small">이름 저장</button></div>
     <label>출력 맞춤<select id="outputFit"></select></label>
     <p id="outputFitInfo" class="hint"></p>
+    <div id="panViewRow" class="pan-view" hidden><span>PAN 보이는 영역 (공연 화면 크기)</span><input id="panViewW" class="num-box" type="number" min="16" max="65536" aria-label="보이는 영역 가로">×<input id="panViewH" class="num-box" type="number" min="16" max="65536" aria-label="보이는 영역 세로"><small id="panViewAuto"></small><button id="panViewReset" class="small" title="지금 캔버스 크기를 따라가게 되돌림">자동</button></div>
     <label class="check"><input id="fullScreen" type="checkbox">전체 화면으로 열기</label>
     <button id="openOutput" class="accent">독립 출력 창 열기</button>
    </div>
@@ -156,7 +171,7 @@
   <tr><td><kbd>Space</kbd></td><td>GO (입력칸에서 글자를 쓰는 중이 아니면 항상)</td></tr>
   <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>NEXT 큐 고르기 (이전 / 다음)</td></tr>
   <tr><td><kbd>P</kbd></td><td>일시정지 / 재개</td></tr>
-  <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>PGM 타임라인 10초 전 / 10초 뒤 (공연 모드·출력 잠금 중에는 꺼짐)</td></tr>
+  <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>PAN 창이 열려 있으면: 누르는 동안 좌우 이동 (<kbd>Shift</kbd> 3배) · 없으면: PGM 타임라인 10초 전 / 뒤 (공연 모드·출력 잠금 중에는 꺼짐)</td></tr>
   <tr><td><kbd>B</kbd> <kbd>B</kbd></td><td>BLACK (2초 안에 두 번) · <kbd>Esc</kbd> 취소</td></tr>
   <tr><td><kbd>L</kbd></td><td>출력 잠금 켜기 / 끄기</td></tr>
   <tr><td><kbd>F2</kbd></td><td>공연 모드 켜기 / 끄기</td></tr>

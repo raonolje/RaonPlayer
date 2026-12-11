@@ -58,7 +58,7 @@ async function init(){
   catch(e){error(e);}finally{autoPending=false;if(pendingAuto)queueMicrotask(pumpAuto);}
  };
  engine.onState=()=>{renderQueue();renderLayers();{const p=engine.prepared?.cue;if(p&&!ramHeld.has(p.id))ramHold(state.cues.find(c=>c.id===p.id)||p);ramSweep();}if(followingAuto&&engine.prepared){selectedId=engine.prepared.cue.id;inspector();$('previewTitle').textContent=engine.prepared.cue.name;$('readyState').textContent='READY';$('readyState').className='status ready';$('go').disabled=locked;}};
- engine.onAuto=cue=>{followingAuto=true;lastGoId=cue.id;holding=false;renderHold();const index=state.cues.findIndex(c=>c.id===cue.id);selectedId=state.cues[index+1]?.id||cue.id;renderQueue();renderLayers();inspector();$('programTitle').textContent=cue.name;$('programState').textContent='ON AIR';$('readyState').textContent=state.cues[index+1]?'PREPARING':'END OF CUES';};
+ engine.onAuto=cue=>{followingAuto=true;lastGoId=cue.id;holding=false;renderHold();const index=state.cues.findIndex(c=>c.id===cue.id);selectedId=state.cues[index+1]?.id||cue.id;renderQueue();renderLayers();inspector();if(state.layers[cue.layer]?.pgm!==false)$('programTitle').textContent=cue.name;$('programState').textContent='ON AIR';$('readyState').textContent=state.cues[index+1]?'PREPARING':'END OF CUES';};
  engine.onEnd=deck=>{if(!deck.cue.auto||locked)return;pendingAuto=deck;void pumpAuto();};
  function renderLibrary(){
   const list=$('mediaList');list.replaceChildren();
@@ -162,14 +162,15 @@ async function init(){
    const row=document.createElement('div');row.className='layer-row';
    const fitLabel=document.createElement('label');fitLabel.textContent='맞춤';const fit=document.createElement('select');for(const [v,l] of [['contain','FIT'],['cover','FILL / CROP'],['stretch','STRETCH']]){const o=new Option(l,v);fit.add(o);}fit.value=layer.fit;fit.disabled=locked;fit.onchange=()=>{layer.fit=fit.value;mark();};fitLabel.append(fit);
    const muteLabel=document.createElement('label');muteLabel.className='check';const mute=document.createElement('input');mute.type='checkbox';mute.checked=layer.mute;mute.disabled=locked;mute.onchange=()=>{layer.mute=mute.checked;engine.active[i]?.setMuted(layer.mute);mark();};muteLabel.append(mute,'음소거');row.append(fitLabel,muteLabel);
+   const pgmLabel=document.createElement('label');pgmLabel.className='check';pgmLabel.title='끄면 이 레이어는 PGM(공연 출력)·PVW에 합성되지 않고, 이 레이어를 소스로 연 출력 창(예: PAN)에만 나갑니다';const pgm=document.createElement('input');pgm.type='checkbox';pgm.checked=layer.pgm!==false;pgm.disabled=locked;pgm.onchange=()=>{layer.pgm=pgm.checked;mark();renderLayers();};pgmLabel.append(pgm,'PGM에 합성');row.append(pgmLabel);
    const transform=document.createElement('div');transform.className='layer-row layer-transform';
    for(const [key,label,min,max,step] of [['x','X · px',-16384,16384,1],['y','Y · px',-16384,16384,1],['scale','크기 배율',.05,4,.01]]){const l=document.createElement('label');l.textContent=label;const input=document.createElement('input');input.type='number';input.min=min;input.max=max;input.step=step;input.value=layer[key];input.disabled=locked;input.onchange=()=>{layer[key]=Math.min(max,Math.max(min,Number(input.value)||0));input.value=layer[key];mark();};l.append(input);transform.append(l);}
    const clear=document.createElement('button');clear.textContent='비우기';clear.className='small';clear.title='이 레이어의 영상을 내립니다';clear.disabled=locked||!engine.active[i];clear.onclick=()=>{if(locked)return;engine.active[i]?.dispose();engine.active[i]=null;renderLayers();renderQueue();};
    // Compact head for the show (show · mute · clear); fine adjustment folds away.
    const showLabel=document.createElement('label');showLabel.className='check';showLabel.title='레이어 표시 (끄면 이 레이어를 합성하지 않음)';showLabel.append(enable);
-   muteLabel.title='이 레이어 영상 소리 끄기';head.append(title,showLabel,muteLabel,clear);
+   muteLabel.title='이 레이어 영상 소리 끄기';if(layer.pgm===false){const tag=document.createElement('span');tag.className='layer-tag';tag.textContent='PGM 제외';tag.title='이 레이어는 PGM에 합성되지 않고 레이어 출력 창(PAN 등)에만 나갑니다';name.append(tag);}head.append(title,showLabel,muteLabel,clear);
    const details=document.createElement('details');details.open=openLayerDetails.has(i);details.ontoggle=()=>{details.open?openLayerDetails.add(i):openLayerDetails.delete(i);};
-   const summary=document.createElement('summary');summary.textContent=`세부 조정 · 불투명도 ${Math.round(layer.opacity*100)}% · ${{contain:'FIT',cover:'FILL',stretch:'STRETCH'}[layer.fit]||'FIT'}${layer.x||layer.y||layer.scale!==1?' · 위치/크기 변경됨':''}`;
+   const summary=document.createElement('summary');summary.textContent=`세부 조정 · 불투명도 ${Math.round(layer.opacity*100)}% · ${{contain:'FIT',cover:'FILL',stretch:'STRETCH'}[layer.fit]||'FIT'}${layer.x||layer.y||layer.scale!==1?' · 위치/크기 변경됨':''}${layer.pgm===false?' · PGM 제외':''}`;
    row.replaceChildren(fitLabel);details.append(summary,controls,row,transform);
    item.append(head,name,details);list.append(item);
   });
@@ -245,7 +246,7 @@ async function init(){
    if(dissolve>0&&outgoing){transitioning=true;$('programState').textContent=`■ BLACK ${dissolve}s`;status(`블랙 디졸브 ${dissolve}초 · ${outgoing.cue.name} → ${nextCue.name}`);}
    let deck;try{deck=await engine.go();}finally{transitioning=false;}
    lastGoId=deck.cue.id;holding=false;renderHold();if(document.activeElement&&document.activeElement!==document.body)document.activeElement.blur();
-   $('pgmEmpty').hidden=true;$('programTitle').textContent=deck.cue.name;$('programState').textContent='ON AIR';$('programState').className='status ready';
+   $('pgmEmpty').hidden=true;if(state.layers[deck.cue.layer]?.pgm!==false)$('programTitle').textContent=deck.cue.name;$('programState').textContent='ON AIR';$('programState').className='status ready';
    renderLayers();renderQueue();ramSweep();status(`ON AIR · ${deck.cue.name}`);const index=state.cues.findIndex(c=>c.id===deck.cue.id);const next=state.cues[index+1];if(next)await selectCue(next.id);else{$('readyState').textContent='END OF CUES';$('readyState').className='status';$('previewTitle').textContent='마지막 큐';renderQueue();}return true;
   }finally{busy=false;$('go').disabled=locked||!engine.prepared?.ready;if(pendingAuto)queueMicrotask(pumpAuto);}
  }
@@ -274,7 +275,7 @@ async function init(){
  function renderAlias(){const d=environment.displays.find(d=>String(d.id)===$('displaySelect').value);$('displayAlias').value=d?aliases()[displayKey(d)]||'':'';}
  $('saveAlias').onclick=()=>{const d=environment.displays.find(d=>String(d.id)===$('displaySelect').value);if(!d)return;const all=aliases(),v=$('displayAlias').value.trim();if(v)all[displayKey(d)]=v;else delete all[displayKey(d)];localStorage.setItem('raon.displayAliases',JSON.stringify(all));const keep=$('displaySelect').value;renderSettings();$('displaySelect').value=keep;status(v?`모니터 이름을 "${v}"(으)로 저장했습니다 (이 PC).`:'모니터 이름을 지웠습니다.');};
  // ---- output windows: saved in the project, restored with one button ----
- function savedOutputFor(source,displayId,fullscreen,fit){const i=environment.displays.findIndex(d=>String(d.id)===String(displayId)),d=environment.displays[i];return {source,fullscreen:!!fullscreen,fit:normalizeOutputFit(fit),display:d?{id:String(d.id),x:d.bounds.x,y:d.bounds.y,width:d.bounds.width,height:d.bounds.height,index:i}:null};}
+ function savedOutputFor(source,displayId,fullscreen,fit,view){const i=environment.displays.findIndex(d=>String(d.id)===String(displayId)),d=environment.displays[i];return {source,fullscreen:!!fullscreen,fit:normalizeOutputFit(fit),view:fit==='pan'&&view?{width:view.width,height:view.height}:null,display:d?{id:String(d.id),x:d.bounds.x,y:d.bounds.y,width:d.bounds.width,height:d.bounds.height,index:i}:null};}
  function syncSavedOutputs(){if(restoringOutputs)return;const next=[...outputWindows.values()].filter(o=>!o.window.closed).map(o=>o.saved);if(JSON.stringify(next)!==JSON.stringify(state.outputs||[])){state.outputs=next;mark();}renderOutputsSaved();}
  // Same id → same position and size → same size → same order → primary.
  function findDisplay(saved){const list=environment.displays,s=saved?.display;if(!s)return list.find(d=>d.primary)||list[0];
@@ -288,21 +289,22 @@ async function init(){
   const saved=state.outputs||[];if(!saved.length)throw new Error('이 프로젝트에 저장된 출력 창 구성이 없습니다.');
   environment=await window.native.environment();restoringOutputs=true;let opened=0;const failed=[];
   try{for(const o of saved){const d=findDisplay(o);const already=[...outputWindows.values()].some(w=>!w.window.closed&&w.source===o.source&&String(w.saved.display?.id)===String(d?.id));if(already)continue;
-   try{await openOutput(o.source,{display:d?String(d.id):$('displaySelect').value,fullscreen:o.fullscreen,fit:o.fit});opened++;}catch(e){failed.push(`${sourceLabel(o.source)}: ${e.message}`);}}}
+   try{await openOutput(o.source,{display:d?String(d.id):$('displaySelect').value,fullscreen:o.fullscreen,fit:o.fit,view:o.view});opened++;}catch(e){failed.push(`${sourceLabel(o.source)}: ${e.message}`);}}}
   finally{restoringOutputs=false;renderOutputsSaved();}
   if(failed.length)warn(`출력 창 ${opened}개 복원, ${failed.length}개 실패 · ${failed.join(' / ')}`);else status(`출력 창 ${opened}개를 저장된 구성대로 열었습니다.`);
  }
  $('restoreOutputs').onclick=action(restoreOutputs);$('restoreOutputsTop').onclick=action(restoreOutputs);
  function renderOutputList(){
   const list=$('outputList'),key=[...outputWindows.entries()].map(([id,o])=>id+(o.window.closed?'x':'')+o.fit).join('|');if(list.dataset.key===key)return;list.dataset.key=key;list.replaceChildren();
-  for(const [id,item] of outputWindows){if(item.window.closed){outputWindows.delete(id);continue;}const row=document.createElement('div');row.className='output-line';const name=document.createElement('span');name.textContent=`${sourceLabel(item.source)} → ${item.saved.display?displayName(item.saved.display.id):'주 모니터'}${item.saved.fullscreen?' · 전체 화면':''}`;const close=document.createElement('button');close.className='small';close.textContent='창 닫기';close.onclick=()=>{item.window.close();outputWindows.delete(id);renderOutputList();syncSavedOutputs();};row.append(name);if(item.source!=='multiview'){const fit=document.createElement('select');fit.title='이 창의 출력 맞춤';OUTPUT_FITS.forEach(([v])=>fit.add(new Option(OUTPUT_FIT_LABELS[v],v)));fit.value=item.fit||'contain';fit.onchange=action(async()=>{if(locked){fit.value=item.fit;throw new Error('출력 잠금을 해제하세요.');}await engine.command('setOutputFit',{id,fit:fit.value});item.fit=fit.value;item.saved.fit=fit.value;syncSavedOutputs();status(sourceLabel(item.source)+' 창 맞춤: '+OUTPUT_FIT_LABELS[fit.value]);});row.append(fit);}row.append(close);list.append(row);}
+  for(const [id,item] of outputWindows){if(item.window.closed){outputWindows.delete(id);continue;}const row=document.createElement('div');row.className='output-line';const name=document.createElement('span');name.textContent=`${sourceLabel(item.source)} → ${item.saved.display?displayName(item.saved.display.id):'주 모니터'}${item.saved.fullscreen?' · 전체 화면':''}${item.fit==='pan'&&item.saved.view?` · PAN 보이는 영역 ${item.saved.view.width}×${item.saved.view.height}`:''}`;const close=document.createElement('button');close.className='small';close.textContent='창 닫기';close.onclick=()=>{item.window.close();outputWindows.delete(id);renderOutputList();syncSavedOutputs();};row.append(name);if(item.source!=='multiview'){const fit=document.createElement('select');fit.title='이 창의 출력 맞춤';OUTPUT_FITS.forEach(([v])=>fit.add(new Option(OUTPUT_FIT_LABELS[v],v)));fit.value=item.fit||'contain';fit.onchange=action(async()=>{if(locked){fit.value=item.fit;throw new Error('출력 잠금을 해제하세요.');}if(fit.value==='pan'&&!/^layer[0-3]$/.test(item.source)){fit.value=item.fit;throw new Error('PAN 맞춤은 레이어 소스 창에서만 쓸 수 있습니다.');}const view=fit.value==='pan'?item.saved.view||panDefaultView():null;await engine.command('setOutputFit',{id,fit:fit.value,view});item.fit=fit.value;item.saved.fit=fit.value;item.saved.view=view;syncSavedOutputs();status(sourceLabel(item.source)+' 창 맞춤: '+OUTPUT_FIT_LABELS[fit.value]);});row.append(fit);}row.append(close);list.append(row);}
  }
  engine.onOutputClosed=id=>{outputWindows.delete(id);renderOutputList();syncSavedOutputs();};
  async function openOutput(source,opts={}){
   renderOutputList();if(outputWindows.size>=10)throw new Error('독립 출력 창은 최대 10개입니다.');
-  const id=uuid(),fit=normalizeOutputFit(opts.fit??state.output.fit),display=opts.display??$('displaySelect').value,fullscreen=opts.fullscreen??$('fullScreen').checked;
-  await engine.command('openOutput',{id,source,display,fullscreen,fit});
-  const win={closed:false,close(){this.closed=true;engine.fire('closeOutput',{id});}};outputWindows.set(id,{window:win,source,fit,saved:savedOutputFor(source,display,fullscreen,fit)});renderOutputList();syncSavedOutputs();status(sourceLabel(source)+' 독립 창을 열었습니다.');return {id};
+  const id=uuid(),fit=normalizeOutputFit(opts.fit??state.output.fit),display=opts.display??$('displaySelect').value,fullscreen=opts.fullscreen??$('fullScreen').checked,view=fit==='pan'?opts.view||panDefaultView():null;
+  if(fit==='pan'&&!/^layer[0-3]$/.test(source))throw new Error('PAN 맞춤은 레이어 소스(레이어 01–04) 창에서만 쓸 수 있습니다.');
+  await engine.command('openOutput',{id,source,display,fullscreen,fit,view});
+  const win={closed:false,close(){this.closed=true;engine.fire('closeOutput',{id});}};outputWindows.set(id,{window:win,source,fit,saved:savedOutputFor(source,display,fullscreen,fit,view)});renderOutputList();syncSavedOutputs();status(sourceLabel(source)+' 독립 창을 열었습니다.');return {id};
  }
  window.playerDiagnostics.openOutput=openOutput;
  $('importMedia').onclick=action(async()=>{guardEdit();await addMedia(await window.native.importMedia());});
@@ -338,7 +340,10 @@ async function init(){
  $('applyCanvas').onclick=action(async()=>{if(locked)throw new Error('출력 잠금을 해제하세요.');const auto=$('outAuto').checked,max=engine.pgm.maxTexture||16384,width=Math.round(Number($('outWidth').value)),height=Math.round(Number($('outHeight').value));if(!auto&&(!Number.isFinite(width)||!Number.isFinite(height)||width<64||width>max||height<64||height>max))throw new Error(`가로·세로 64–${max} 범위를 입력하세요.`);const output={width:auto?state.output.width:width,height:auto?state.output.height:height,fps:Number($('outFps').value),auto,fit:normalizeOutputFit(state.output.fit)};await engine.resize(output);state.output=output;renderSettings();mark();if(selected())await selectCue(selectedId);status(auto?'합성 캔버스를 영상 크기 자동 맞춤으로 설정했습니다.':'합성 캔버스를 변경했습니다.');});
  $('openOutput').onclick=action(()=>openOutput($('outputSource').value));
  // Output fit (LED processor mapping): default for newly opened windows, saved with the project.
- function renderOutputFitInfo(){const d=environment?.displays?.find(d=>String(d.id)===$('displaySelect').value)||environment?.displays?.[0],c=engine.canvas||state.output;$('outputFitInfo').textContent=d?'전체 화면 기준 · '+describeOutputFit({width:c.width,height:c.height},{width:Math.round(d.bounds.width*(d.scaleFactor||1)),height:Math.round(d.bounds.height*(d.scaleFactor||1))},state.output.fit):'';}
+ function renderOutputFitInfo(){const d=environment?.displays?.find(d=>String(d.id)===$('displaySelect').value)||environment?.displays?.[0],c=engine.canvas||state.output;$('outputFitInfo').textContent=d?'전체 화면 기준 · '+describeOutputFit({width:c.width,height:c.height},{width:Math.round(d.bounds.width*(d.scaleFactor||1)),height:Math.round(d.bounds.height*(d.scaleFactor||1))},state.output.fit,panDefaultView())+(state.output.fit==='pan'?' · 소스는 레이어 01–04 중 PAN 영상이 올라갈 레이어로 고르세요.':''):'';renderPanView();}
+ function renderPanView(){const on=$('outputFit').value==='pan';$('panViewRow').hidden=!on;if(!on)return;const v=panDefaultView();for(const [id,k] of [['panViewW','width'],['panViewH','height']])if(document.activeElement!==$(id))$(id).value=String(v[k]);$('panViewAuto').textContent=state.output.panView?'직접 지정':'지금 캔버스 크기 (자동)';}
+ for(const id of ['panViewW','panViewH'])$(id).onchange=()=>{const w=Math.round(Number($('panViewW').value)),h=Math.round(Number($('panViewH').value));state.output.panView=w>=16&&h>=16?{width:w,height:h}:null;mark();renderOutputFitInfo();};
+ $('panViewReset').onclick=()=>{state.output.panView=null;mark();renderOutputFitInfo();};
  $('outputFit').onchange=()=>{state.output.fit=normalizeOutputFit($('outputFit').value);renderOutputFitInfo();mark();status('새로 여는 출력 창 맞춤: '+OUTPUT_FIT_LABELS[state.output.fit]+' · 이미 열린 창은 목록에서 바꾸세요.');};$('displaySelect').onchange=()=>{renderOutputFitInfo();renderAlias();};$('openMultiview').onclick=action(()=>openOutput('multiview'));
  $('duplicateCue').onclick=action(async()=>{guardEdit();const c=selected();if(!c)return;const index=state.cues.indexOf(c),copy={...c,id:uuid(),name:c.name+' · 복사'};state.cues.splice(index+1,0,copy);mark();await selectCue(copy.id);});
  $('deleteCue').onclick=action(async()=>{guardEdit();const index=state.cues.findIndex(c=>c.id===selectedId);if(index<0)return;const c=state.cues[index];
@@ -492,6 +497,7 @@ async function init(){
   const key=e.key.toLowerCase();
   if(key==='b'){e.preventDefault();action(pressBlack)();return;}
   if(key==='p'){e.preventDefault();$('hold').click();return;}
+  if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&panTarget()){e.preventDefault();panKeyDown(e.key==='ArrowRight'?1:-1,e.shiftKey);return;}
   if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!showMode){e.preventDefault();seekBy(e.key==='ArrowRight'?10:-10);return;}
   if(key==='l'){e.preventDefault();$('lock').click();return;}
   if(e.key==='?'){e.preventDefault();$('shortcutsDialog').showModal();return;}
@@ -605,7 +611,8 @@ async function init(){
  });
  // ---- PGM timeline + speed (top-most on-air video) ----
  let scrubbing=false;
- const mainDeck=()=>engine.active.filter(Boolean).at(-1);
+ // Top-most layer that is on PGM (a PAN-only layer is moved with the PAN panel instead).
+ const mainDeck=()=>engine.active.filter((d,i)=>d&&state.layers[i]?.pgm!==false).at(-1);
  const seekTime=d=>d.in+(d.out-d.in)*Number($('pgmSeek').value)/1000;
  $('pgmSeek').addEventListener('pointerdown',()=>{scrubbing=true;});
  const clock=t=>{const n=Math.max(0,t);return `${String(Math.floor(n/60)).padStart(2,'0')}:${(n%60).toFixed(1).padStart(4,'0')}`;};
@@ -617,6 +624,48 @@ async function init(){
  const seekBy=action(async delta=>{const d=mainDeck();if(!d||locked||!(d.out>d.in))return;const base=lastJump&&lastJump.uid===d.uid&&performance.now()-lastJump.at<600?lastJump.time:d.time;const time=Math.max(d.in,Math.min(d.out-.02,base+delta));lastJump={uid:d.uid,time,at:performance.now()};showSeek(d,time);await engine.command('seek',{uid:d.uid,time});status(`PGM ${delta>0?'10초 뒤':'10초 전'} → ${clock(time-d.in)} · ${d.cue.name}`);});
  $('seekBack').onclick=()=>seekBy(-10);$('seekFwd').onclick=()=>seekBy(10);
  $('pgmRate').onchange=action(async()=>{const d=mainDeck();if(d){const r=await engine.command('rate',{uid:d.uid,rate:Number($('pgmRate').value)});status(`재생 속도 ${r}× · ${d.cue.name} (오디오 트랙은 정상 속도)`);}});
+ // ---- PAN control (v0.15): a long layer video in a PAN output window, moved left/right live ----
+ // Mouse: drag the overview (relative, never jumps; Shift = fine), wheel = small steps.
+ // Keys: hold ← / → to move at the set speed (Shift ×3), release to stop. Buttons: timed move, ends.
+ // The render process glides x toward the target, so hand jitter and steps stay smooth on the wall.
+ const panTarget=()=>{for(const o of outputWindows.values())if(!o.window.closed&&o.fit==='pan'){const m=/^layer([0-3])$/.exec(o.source);if(m)return {layer:Number(m[1]),view:o.saved.view||panDefaultView()};}return null;};
+ function panDefaultView(){const v=state.output.panView;if(v?.width&&v?.height)return {width:v.width,height:v.height};const c=engine.canvas||state.output;return {width:c.width,height:c.height};}
+ const panFrac=p=>{const s=engine.layerSizes?.[p.layer];if(!s)return 1;return Math.min(1,(p.view.width/p.view.height)/(s.width/s.height));};
+ try{const v=JSON.parse(localStorage.getItem('raon.pan')||'null');if(v){$('panSeconds').value=String(v.seconds||30);$('panSmooth').value=String(v.smooth??0.15);}}catch{}
+ const savePanPrefs=()=>localStorage.setItem('raon.pan',JSON.stringify({seconds:Number($('panSeconds').value)||30,smooth:Number($('panSmooth').value)}));
+ const panSpeed=()=>1/Math.max(1,Math.min(600,Number($('panSeconds').value)||30));
+ const sendPan=payload=>{const p=panTarget();if(!p)return Promise.resolve();return engine.command('pan',{layer:p.layer,tau:Number($('panSmooth').value),...payload}).catch(error);};
+ let panLocal=null,panPending=null,panSending=false,panKey=0;
+ // Drag targets go out at most once per frame, always the latest one.
+ const flushPan=async()=>{if(panSending||panPending===null)return;panSending=true;const t=panPending;panPending=null;try{await sendPan({target:t});}finally{panSending=false;if(panPending!==null)requestAnimationFrame(flushPan);}};
+ const panPos=()=>{const p=panTarget();return p?engine.pans?.[p.layer]||{x:0,target:0,velocity:0}:null;};
+ $('panStrip').addEventListener('pointerdown',e=>{if(e.button!==0||!panTarget())return;e.preventDefault();$('panStrip').setPointerCapture(e.pointerId);const p=panTarget(),f=panFrac(p),w=$('panStrip').getBoundingClientRect().width*(1-f)||1;panLocal={x0:e.clientX,t0:panPos().target,w,last:e.clientX};$('panStrip').classList.add('dragging');});
+ $('panStrip').addEventListener('pointermove',e=>{if(!panLocal)return;const fine=e.shiftKey?0.2:1;panLocal.t0+=(e.clientX-panLocal.last)/panLocal.w*fine;panLocal.last=e.clientX;panLocal.t0=Math.max(0,Math.min(1,panLocal.t0));panPending=panLocal.t0;panLocal.shown=panLocal.t0;requestAnimationFrame(flushPan);renderPan();});
+ const endPanDrag=()=>{if(!panLocal)return;panLocal=null;$('panStrip').classList.remove('dragging');};$('panStrip').addEventListener('pointerup',endPanDrag);$('panStrip').addEventListener('pointercancel',endPanDrag);
+ $('panStrip').addEventListener('wheel',e=>{if(!panTarget())return;e.preventDefault();const d=e.deltaY||e.deltaX;if(!d)return;sendPan({nudge:(d>0?1:-1)*(e.shiftKey?0.002:0.01)});},{passive:false});
+ $('panHome').onclick=()=>sendPan({target:0});$('panEnd').onclick=()=>sendPan({target:1});$('panStop').onclick=()=>{panKey=0;sendPan({velocity:0});};
+ $('panLeft').onclick=()=>sendPan({velocity:-panSpeed(),until:0});$('panRight').onclick=()=>sendPan({velocity:panSpeed(),until:1});
+ $('panSeconds').onchange=()=>{$('panSeconds').value=String(Math.max(1,Math.min(600,Math.round(Number($('panSeconds').value)||30))));savePanPrefs();const v=panPos();if(v?.velocity)sendPan({velocity:Math.sign(v.velocity)*panSpeed(),until:v.velocity>0?1:0});};
+ $('panSeconds').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('panSeconds').blur();}};
+ $('panSmooth').onchange=()=>{savePanPrefs();sendPan({});};
+ $('panPgmOff').onclick=()=>{const p=panTarget();if(!p)return;state.layers[p.layer].pgm=false;mark();renderLayers();renderPan();status(`레이어 ${String(p.layer+1).padStart(2,'0')}를 PGM 합성에서 뺐습니다 (이 레이어는 PAN 창에만 나갑니다).`);};
+ // Held arrow keys (called from the main key handler while a PAN window is open).
+ const panKeyDown=(dir,fast)=>{if(panKey===dir)return;panKey=dir;sendPan({velocity:dir*panSpeed()*(fast?3:1),until:dir>0?1:0});};
+ const panKeyUp=dir=>{if(panKey!==dir)return;panKey=0;sendPan({velocity:0});};
+ document.addEventListener('keyup',e=>{if(e.key==='ArrowLeft')panKeyUp(-1);if(e.key==='ArrowRight')panKeyUp(1);});
+ window.addEventListener('blur',()=>{if(panKey){panKey=0;sendPan({velocity:0});}});
+ engine.onPreviewImage=(key,bitmap)=>{const p=panTarget();if(!p||key!=='pan'+p.layer)return;const c=$('panThumb');if(c.width!==bitmap.width||c.height!==bitmap.height){c.width=bitmap.width;c.height=bitmap.height;}c.getContext('2d',{alpha:false}).drawImage(bitmap,0,0);};
+ function renderPan(){
+  const p=panTarget();$('panPanel').hidden=!p;document.body.classList.toggle('pan-open',!!p);if(!p)return;
+  const d=engine.active[p.layer],pos=panPos(),f=panFrac(p),x=panLocal?panLocal.shown??pos.target:pos.x,s=engine.layerSizes?.[p.layer];
+  $('panTitle').textContent=`· 레이어 ${String(p.layer+1).padStart(2,'0')}${d?' · '+d.cue.name:' · 비어 있음'}`;
+  const range=s?Math.round(s.width*(1-f)):0,text=d?`${(x*100).toFixed(1)}% · ${Math.round(x*range)} / ${range} px${pos.velocity?pos.velocity>0?' · ▶ 이동 중':' · ◀ 이동 중':''}`:'영상 없음';if($('panPos').textContent!==text)$('panPos').textContent=text;
+  $('panFrame').style.width=(f*100)+'%';$('panFrame').style.left=(x*(1-f)*100)+'%';$('panStrip').classList.toggle('moving',!!pos.velocity);
+  $('panPgmWarn').hidden=state.layers[p.layer]?.pgm===false;$('panThumb').hidden=!d;
+  for(const id of ['panHome','panLeft','panStop','panRight','panEnd'])$(id).disabled=!d;
+ }
+ setInterval(renderPan,50);
+ window.playerDiagnostics.pan=()=>({target:panTarget(),pos:panPos()});
  function renderScrub(){
   const d=mainDeck(),off=!d||locked||!(d.out>d.in);for(const id of ['pgmSeek','pgmRate','seekBack','seekFwd'])$(id).disabled=off;
   if(!scrubbing&&!(lastJump&&performance.now()-lastJump.at<600))showSeek(d,d?d.time:0);

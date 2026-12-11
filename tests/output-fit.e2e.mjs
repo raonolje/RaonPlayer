@@ -31,7 +31,7 @@ try{
  for(const k of ['stretch','cover'])assert.ok(!black(results[k].top)&&!black(results[k].bottom)&&!black(results[k].mid),k);
  // Settings dialog: fit selector, info line, saved into the project and used for new windows.
  const ui=await page.evaluate(async()=>{document.getElementById('showOutputs').click();for(let i=0;i<50&&!document.getElementById('outputFitInfo').textContent;i++)await new Promise(r=>setTimeout(r,100));const sel=document.getElementById('outputFit');const options=[...sel.options].map(o=>o.value);sel.value='stretch';sel.dispatchEvent(new Event('change'));const info=document.getElementById('outputFitInfo').textContent;const row=document.querySelector('#outputList select')?.value;document.getElementById('settings').close();return {options,info,fit:window.playerDiagnostics.getState().output.fit,row};});
- console.log(JSON.stringify(ui));assert.deepEqual(ui.options,['contain','contain-topleft','stretch','cover']);assert.equal(ui.fit,'stretch');assert.match(ui.info,/STRETCH|가로 .*세로/);assert.equal(ui.row,'contain');
+ console.log(JSON.stringify(ui));assert.deepEqual(ui.options,['contain','contain-topleft','stretch','cover','pan']);assert.equal(ui.fit,'stretch');assert.match(ui.info,/STRETCH|가로 .*세로/);assert.equal(ui.row,'contain');
  // Switching an open window from the output list.
  await page.evaluate(async()=>{document.getElementById('showOutputs').click();await new Promise(r=>setTimeout(r,300));const sel=document.querySelector('#outputList select');sel.value='cover';sel.dispatchEvent(new Event('change'));await new Promise(r=>setTimeout(r,300));document.getElementById('settings').close();});
  await out.waitForFunction(()=>new URL(location.href).searchParams.get('fit')==='cover');

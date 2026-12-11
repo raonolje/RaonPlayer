@@ -7,7 +7,7 @@ let manifest={cues:[],media:[],views:[]},locked=false,sequence=0,preparing=null,
 const outputPool=[];let poolReady;
 const failedOutputs=new Map(),outputs=new Map(),ids=new WeakMap();let nextId=0;
 function deck(d){if(!d)return null;if(!ids.has(d))ids.set(d,++nextId);return {uid:ids.get(d),cue:d.cue,media:d.media,ready:d.ready,playing:d.playing,ended:d.ended,time:d.time,frameIndex:d.frameIndex,absoluteFrame:d.absoluteFrame,behindFrames:d.behindFrames,fade:d.fade,in:d.in,out:d.out,rate:d.rate,stream:!!d.stream,tracks:d.tracksState(),audioChannels:d.cache?.audio?.numberOfChannels||d.media.audioChannels||0,cache:d.cache?{frames:d.cache.frames,fps:d.cache.fps,duration:d.cache.duration}:null};}
-function snapshot(){return {sequence:++sequence,active:engine.active.map(deck),prepared:deck(engine.prepared),fps:engine.fps,running:engine.running,generation:engine.generation||0,transition:engine.transition,audio:audioInfo()&&{...audioInfo(),levels:audioLevels(),faders:channelLevels()},maxTexture:engine.pgm.maxTexture,memory:{...loopMemory(),gpu:engine.pgm.gpuMemory()},output:engine.output,canvas:engine.canvas};}
+function snapshot(){return {sequence:++sequence,active:engine.active.map(deck),prepared:deck(engine.prepared),fps:engine.fps,running:engine.running,generation:engine.generation||0,transition:engine.transition,audio:audioInfo()&&{...audioInfo(),levels:audioLevels(),faders:channelLevels()},maxTexture:engine.pgm.maxTexture,memory:{...loopMemory(),gpu:engine.pgm.gpuMemory()},output:engine.output,canvas:engine.canvas,pans:panState(),layerSizes:engine.active.map(d=>d?{width:d.width,height:d.height}:null)};}
 // Audio track files are looked up in the synced project, so on-air edits can
 // load new tracks without re-preparing the picture.
 const mediaFor=id=>manifest.media.find(m=>m.id===id)||null;
@@ -58,7 +58,20 @@ engine.onEnd=async d=>{
   if(next&&m&&!(next.mode==='pingpong'&&!next.playbackMediaId))void prepare(next,m).catch(e=>emit('error',e.message));
  }catch(e){if(e.code==='PLAYBACK_CANCELLED'||serial!==autoSerial||generation!==(engine.generation||0)||locked)return;emit('error',e.message);}
 };
-const subscribers=new Map();engine.afterPresent=()=>{for(const [win,render] of subscribers){if(win.closed)subscribers.delete(win);else try{render();}catch{}}};
+// ---- PAN (v0.15): left/right position of a long layer video in PAN output windows ----
+// x follows target with a short time constant (hand jitter and key steps become a glide);
+// velocity (fraction per second) moves the target: timed move, held arrow keys.
+const pans=Array.from({length:4},()=>({x:0,target:0,velocity:0,tau:.15,uid:null,at:0,until:null}));
+const clamp01=v=>Math.max(0,Math.min(1,Number(v)||0));
+function stepPans(now){
+ pans.forEach((p,i)=>{const d=engine.active[i],uid=d?deck(d).uid:null;
+  if(uid!==p.uid){p.uid=uid;p.x=p.target=0;p.velocity=0;p.until=null;}
+  const dt=p.at?Math.min(.1,(now-p.at)/1000):0;p.at=now;
+  if(p.velocity&&dt){p.target=clamp01(p.target+p.velocity*dt);if((p.velocity>0&&p.target>=(p.until??1))||(p.velocity<0&&p.target<=(p.until??0))){p.target=p.until??p.target;p.velocity=0;p.until=null;}}
+  const k=p.tau>0?1-Math.exp(-dt/p.tau):1;p.x+=(p.target-p.x)*k;if(Math.abs(p.target-p.x)<2e-5)p.x=p.target;});
+}
+const panState=()=>pans.map(p=>({x:p.x,target:p.target,velocity:p.velocity,tau:p.tau}));
+const subscribers=new Map();engine.afterPresent=()=>{stepPans(performance.now());for(const [win,render] of subscribers){if(win.closed)subscribers.delete(win);else try{render();}catch{}}};
 // One immutable GPU snapshot per composite revision. Output workers receive
 // reference-counted clones instead of independent async bitmap copy requests.
 const outputSnapshots=new Map();
@@ -74,7 +87,7 @@ async function captureOutput(key){
  if(/^layer[0-3]$/.test(key)){const d=engine.active[Number(key.at(-1))];if(!d)return null;if(d.cache)return d.frame.clone();return createImageBitmap(d.element);}
  return null;
 }
-window.playerShared={capture:captureOutput,outputError:(id,message)=>{failedOutputs.set(id,message);engine.hold();engine.onError(new Error(message));},subscribe:(win,render)=>{subscribers.set(win,render);return ()=>subscribers.delete(win);},frames:()=>engine.active.map(d=>d?.cache?{uid:deck(d).uid,frame:d.absoluteFrame}:null),signature:key=>key==='pgm'?engine.pgm.revision:key==='pvw'?engine.pvw.revision:(()=>{const d=engine.active[Number(key.at(-1))];return d?[deck(d).uid,d.renderKey]:null;})(),source:key=>engine.source(key),views:()=>manifest.views,sourceLabel:key=>({pgm:'PGM',pvw:'PVW',layer0:'레이어 01',layer1:'레이어 02',layer2:'레이어 03',layer3:'레이어 04'}[key]||key),outputFullscreen:(id,full)=>window.native.outputFullscreen(id,full),info:()=>({output:engine.output,fps:engine.fps})};
+window.playerShared={capture:captureOutput,outputError:(id,message)=>{failedOutputs.set(id,message);engine.hold();engine.onError(new Error(message));},subscribe:(win,render)=>{subscribers.set(win,render);return ()=>subscribers.delete(win);},pan:key=>{const p=pans[Number(key.at(-1))];return p?{x:Math.round(p.x*1e6)/1e6}:null;},frames:()=>engine.active.map(d=>d?.cache?{uid:deck(d).uid,frame:d.absoluteFrame}:null),signature:key=>key==='pgm'?engine.pgm.revision:key==='pvw'?engine.pvw.revision:(()=>{const d=engine.active[Number(key.at(-1))];return d?[deck(d).uid,d.renderKey]:null;})(),source:key=>engine.source(key),views:()=>manifest.views,sourceLabel:key=>({pgm:'PGM',pvw:'PVW',layer0:'레이어 01',layer1:'레이어 02',layer2:'레이어 03',layer3:'레이어 04'}[key]||key),outputFullscreen:(id,full)=>window.native.outputFullscreen(id,full),info:()=>({output:engine.output,fps:engine.fps})};
 const methods={
  init:async({layers,output})=>{engine.layers=layers;engine.resize(output);await poolReady;},
  sync:({state,lock})=>{manifest=state;locked=lock;engine.layers=state.layers;const byId=new Map(state.cues.map(c=>[c.id,c]));engine.active.forEach((d,i)=>{d?.setMuted(state.layers[i].mute);d?.updateCue(byId.get(d.cue.id));});engine.prepared?.updateCue(byId.get(engine.prepared.cue.id));},
@@ -88,6 +101,15 @@ const methods={
  audioDevices:()=>audioDevices(),
  setAudioSink:async({id})=>{const info=await setAudioSink(id);try{if(id)localStorage.setItem('raon.audioSink',id);else localStorage.removeItem('raon.audioSink');}catch{}return info;},
  channelLevels:payload=>setChannelLevels(payload),
+ // PAN control: target (0–1, drag), nudge (step), velocity (fraction/s; held keys, timed move to "until"), tau (smoothing s), stop.
+ pan:({layer,target,nudge,velocity,until,tau,stop,jump})=>{const p=pans[layer];if(!p)throw new Error('레이어 번호가 잘못되었습니다.');
+  if(Number.isFinite(tau))p.tau=Math.max(0,Math.min(1,tau));
+  if(stop){p.velocity=0;p.until=null;p.target=p.x;}
+  if(Number.isFinite(target)){p.velocity=0;p.until=null;p.target=clamp01(target);}
+  if(Number.isFinite(nudge)){p.velocity=0;p.until=null;p.target=clamp01(p.target+nudge);}
+  if(Number.isFinite(velocity)){p.velocity=velocity;p.until=Number.isFinite(until)?clamp01(until):null;}
+  if(jump){p.x=p.target;}
+  return panState()[layer];},
  audioTest:async()=>{const ok=await channelTest((ch,n)=>emit('audioTest',{channel:ch,name:CHANNEL_NAMES[ch],outputChannels:n}));emit('audioTest',{done:true});return ok;},
  go:async()=>deck(await go()),
  hold:()=>{++autoSerial;engine.hold();},resume:()=>{assertOutputs();engine.resume();},
@@ -97,12 +119,12 @@ const methods={
  dispose:({uid})=>{const i=engine.active.findIndex(d=>ids.get(d)===uid);if(i>=0){engine.active[i].dispose();engine.active[i]=null;}},
  stats:()=>snapshot(),
  pixel:({x,y})=>{const p=new Uint8Array(4),gl=engine.pgm.gl;gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);return Array.from(p);},
- openOutput:async({id,source,display,fullscreen,fit})=>{engine.assertGPU();
+ openOutput:async({id,source,display,fullscreen,fit,view})=>{engine.assertGPU();
   await poolReady;const entry=outputPool.find(p=>!p.id);if(!entry)throw new Error('독립 출력 창은 최대 10개입니다.');
-  entry.id=id;outputs.set(id,entry.w);entry.w.configureOutput({id,source,fit});
+  entry.id=id;outputs.set(id,entry.w);entry.w.configureOutput({id,source,fit,view});
   try{await window.native.configureOutput(entry.pool,display,fullscreen,true,source==='multiview'?null:engine.canvas);}catch(e){entry.w.disableOutput();entry.id=null;outputs.delete(id);throw e;}return true;
  },
- setOutputFit:({id,fit})=>{const w=outputs.get(id);if(!w)throw new Error('출력 창을 찾지 못했습니다.');w.setOutputFit(fit);return true;},
+ setOutputFit:({id,fit,view})=>{const w=outputs.get(id);if(!w)throw new Error('출력 창을 찾지 못했습니다.');w.setOutputFit(fit,view);return true;},
  closeOutput:async({id})=>{failedOutputs.delete(id);const p=outputPool.find(p=>p.id===id);if(p){p.w.disableOutput();p.id=null;outputs.delete(id);await window.native.configureOutput(p.pool,null,false,false);emit('outputClosed',id);}},
 
 };
@@ -121,6 +143,9 @@ poolReady=(async()=>{for(let i=0;i<10;i++){
 // operator. Unchanged sources need no JPEG, and encoding runs off this clock.
 let previewWorker,previewBusy=false,previewCredit=true;
 const previewKeys=new Map();
+// A PAN output window is open on a layer with a video: send its thumbnail every 500 ms.
+let panThumbAt=0;
+function panThumbLayer(){if(performance.now()-panThumbAt<500)return -1;for(const w of outputs.values()){try{if(w.closed)continue;const q=new URL(w.location.href).searchParams;const m=/^layer([0-3])$/.exec(q.get('source')||'');if(q.get('fit')==='pan'&&m&&engine.active[Number(m[1])]?.ready)return Number(m[1]);}catch{}}return -1;}
 const previewStats=window.previewDiagnostics={captured:0,sent:0,errors:0,waiting:0};
 window.native.onPreviewCredit(()=>{previewCredit=true;previewStats.waiting=0;});
 function startPreviewWorker(){
@@ -132,8 +157,10 @@ previewWorker=startPreviewWorker();
 setInterval(async()=>{
  if(previewBusy||!previewCredit)return;
  const keys=['pgm','pvw'].filter(k=>previewKeys.get(k)!==engine[k].revision);
- if(!keys.length)return;previewBusy=true;const bitmaps={},revisions=new Map();
+ const panLayer=panThumbLayer();
+ if(!keys.length&&panLayer<0)return;previewBusy=true;const bitmaps={},revisions=new Map();
  try{
+  if(panLayer>=0){const d=engine.active[panLayer],src=d.cache?d.frame:d.element,w=Math.max(1,d.width),h=Math.max(1,d.height);bitmaps['pan'+panLayer]=await createImageBitmap(src,{resizeWidth:1600,resizeHeight:Math.max(16,Math.round(1600*h/w)),resizeQuality:'medium'});panThumbAt=performance.now();}
   for(const k of keys){const source=engine.source(k);revisions.set(k,engine[k].revision);bitmaps[k]=await createImageBitmap(source,{resizeWidth:480,resizeHeight:Math.max(32,Math.round(480*source.height/source.width)),resizeQuality:'low'});}
   previewWorker.postMessage(bitmaps,Object.values(bitmaps));for(const [k,v] of revisions)previewKeys.set(k,v);previewStats.captured++;
  }catch{for(const bitmap of Object.values(bitmaps))bitmap.close();previewBusy=false;previewStats.errors++;}
